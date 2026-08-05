@@ -1,0 +1,31 @@
+{
+  "generatedAt": "2026-08-04T20:20:56.718010+00:00",
+  "trainingLabels": [
+    "hunger",
+    "discomfort",
+    "fussiness"
+  ],
+  "datasets": [
+    {
+      "id": "kaggle-infant-cry-audio-corpus",
+      "status": "audited",
+      "audioFiles": 457,
+      "admission": "excluded",
+      "reason": "No verified source-label mapping and provenance manifest were found. The dataset is not admitted to three-class training."
+    },
+    {
+      "id": "kaggle-infant-cry-dataset",
+      "status": "audited",
+      "audioFiles": 889,
+      "sourceLabels": {
+        "yes": 565,
+        "no": 324
+      },
+      "admission": "excluded",
+      "reason": "Dataset only labels cry/non-cry; it cannot be mapped to hunger, discomfort, or fussiness without inventing labels.",
+      "allowedUse": "future cry-activity quality gate evaluation only"
+    }
+  ],
+  "admittedDatasetIds": [],
+  "warning": "Excluded datasets are never silently added to the training manifest."
+}

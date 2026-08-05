@@ -1,0 +1,64 @@
+services:
+  api:
+    build: .
+    command: sh -c "alembic upgrade head && uvicorn apps.api.main:app --host 0.0.0.0 --port 8000 --reload"
+    env_file: .env
+    volumes: [".:/app"]
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      keycloak: { condition: service_started }
+
+  worker:
+    build: .
+    command: sh -c "alembic upgrade head && celery -A apps.worker.celery_app worker --loglevel=INFO"
+    env_file: .env
+    volumes: [".:/app"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  beat:
+    build: .
+    command: celery -A apps.worker.celery_app beat --loglevel=INFO
+    env_file: .env
+    volumes: [".:/app"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: babysense
+      POSTGRES_USER: babysense
+      POSTGRES_PASSWORD: babysense
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U babysense -d babysense"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports: ["8080:8080"]
+    volumes:
+      - ./deploy/keycloak/babysense-realm.json:/opt/keycloak/data/import/babysense-realm.json:ro
+
+volumes:
+  postgres_data:

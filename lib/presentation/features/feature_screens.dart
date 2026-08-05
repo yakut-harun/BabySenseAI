@@ -1,0 +1,569 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/providers.dart';
+import '../../domain/cry_analysis.dart';
+import '../../domain/entities/app_models.dart';
+import '../shared/widgets.dart';
+
+class SplashScreen extends ConsumerStatefulWidget {
+  const SplashScreen({super.key});
+  @override
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends ConsumerState<SplashScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Future<void>(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      final route = await ref.read(launchDestinationProvider.future);
+      if (mounted) context.go(route);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.child_care, size: 72),
+            SizedBox(height: 16),
+            Text('BabySense AI', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+            SizedBox(height: 24),
+            CircularProgressIndicator(),
+          ]),
+        ),
+      );
+}
+
+class OnboardingScreen extends ConsumerStatefulWidget {
+  const OnboardingScreen({super.key});
+  @override
+  ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
+  var page = 0;
+  final controller = PageController();
+  final pages = const [
+    ('Bebeğinizi daha iyi anlayın', 'Analiz varsayılan olarak cihazınızda kalır.', Icons.privacy_tip_outlined),
+    ('Önce güvenlik', 'Sonuçlar bakım önerisi sunar; tıbbi teşhis değildir.', Icons.health_and_safety_outlined),
+    ('Hazırsınız', 'Mikrofon iznini yalnız analiz başlatırken isteyeceğiz.', Icons.mic_none_outlined),
+  ];
+  Future<void> _next() async {
+    if (page < pages.length - 1) {
+      await controller.nextPage(duration: const Duration(milliseconds: 240), curve: Curves.easeOut);
+    } else {
+      await ref.read(preferencesRepositoryProvider).completeOnboarding();
+      if (mounted) context.go('/login');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () async {
+                    await ref.read(preferencesRepositoryProvider).completeOnboarding();
+                    if (mounted) context.go('/login');
+                  },
+                  child: const Text('Atla'),
+                ),
+              ),
+              Expanded(
+                child: PageView.builder(
+                  controller: controller,
+                  itemCount: pages.length,
+                  onPageChanged: (value) => setState(() => page = value),
+                  itemBuilder: (_, index) {
+                    final item = pages[index];
+                    return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(item.$3, size: 88),
+                      const SizedBox(height: 28),
+                      Text(item.$1, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+                      const SizedBox(height: 12),
+                      Text(item.$2, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge),
+                      if (index == 1) const Padding(padding: EdgeInsets.only(top: 20), child: SafetyNotice(compact: true)),
+                    ]);
+                  },
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(pages.length, (index) => Container(
+                  width: 8, height: 8, margin: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: index == page ? Theme.of(context).colorScheme.primary : Colors.grey, shape: BoxShape.circle),
+                )),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _next, child: Text(page == pages.length - 1 ? 'Başla' : 'Devam')),
+            ]),
+          ),
+        ),
+      );
+}
+
+class LoginScreen extends ConsumerStatefulWidget {
+  const LoginScreen({super.key});
+  @override
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final email = TextEditingController(text: 'harun@example.com');
+  final password = TextEditingController(text: 'password');
+  @override
+  void dispose() { email.dispose(); password.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(authViewModelProvider);
+    return AuthScaffold(
+      title: 'Tekrar hoş geldiniz',
+      subtitle: 'Bebeğinizin rutinlerini takip etmeye devam edin.',
+      fields: [
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-posta')),
+        const SizedBox(height: 12),
+        TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Parola')),
+      ],
+      actionLabel: state.isLoading ? 'Giriş yapılıyor...' : 'Giriş yap',
+      onAction: state.isLoading ? null : () async {
+        if (await ref.read(authViewModelProvider.notifier).signIn(email.text, password.text) && mounted) context.go('/home');
+      },
+      footer: TextButton(onPressed: () => context.go('/register'), child: const Text('Hesabın yok mu? Kaydol')),
+    );
+  }
+}
+
+class RegisterScreen extends ConsumerStatefulWidget {
+  const RegisterScreen({super.key});
+  @override
+  ConsumerState<RegisterScreen> createState() => _RegisterScreenState();
+}
+
+class _RegisterScreenState extends ConsumerState<RegisterScreen> {
+  final name = TextEditingController();
+  final email = TextEditingController();
+  final password = TextEditingController();
+  @override
+  void dispose() { name.dispose(); email.dispose(); password.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(authViewModelProvider);
+    return AuthScaffold(
+      title: 'Aileniz için hesap oluşturun',
+      subtitle: 'Verileriniz demo ortamında yalnızca bu oturumda tutulur.',
+      fields: [
+        TextField(controller: name, decoration: const InputDecoration(labelText: 'Adınız')),
+        const SizedBox(height: 12),
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-posta')),
+        const SizedBox(height: 12),
+        TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Parola')),
+      ],
+      actionLabel: state.isLoading ? 'Hesap oluşturuluyor...' : 'Hesap oluştur',
+      onAction: state.isLoading ? null : () async {
+        if (await ref.read(authViewModelProvider.notifier).register(name.text, email.text, password.text) && mounted) context.go('/home');
+      },
+      footer: const SafetyNotice(compact: true),
+    );
+  }
+}
+
+class AuthScaffold extends StatelessWidget {
+  const AuthScaffold({required this.title, required this.subtitle, required this.fields, required this.actionLabel, required this.onAction, required this.footer, super.key});
+  final String title, subtitle, actionLabel;
+  final List<Widget> fields;
+  final VoidCallback? onAction;
+  final Widget footer;
+  @override
+  Widget build(BuildContext context) => Scaffold(body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
+    const Icon(Icons.child_care, size: 48),
+    const SizedBox(height: 32), Text(title, style: Theme.of(context).textTheme.headlineSmall),
+    const SizedBox(height: 8), Text(subtitle),
+    const SizedBox(height: 28), ...fields,
+    const SizedBox(height: 24), FilledButton(onPressed: onAction, child: Text(actionLabel)),
+    const SizedBox(height: 16), footer,
+  ])));
+}
+
+class HomeScreen extends ConsumerWidget {
+  const HomeScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final baby = ref.watch(babyProfileProvider);
+    final notifications = ref.watch(notificationsProvider).valueOrNull ?? [];
+    return ListView(padding: const EdgeInsets.all(20), children: [
+      Text('Merhaba${baby.valueOrNull == null ? '' : ', ${baby.valueOrNull!.name}’nin ailesi'}', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 6), const Text('Bugün bebeğinizin ritmini birlikte takip edelim.'),
+      const SizedBox(height: 20), const LocalCaptureBadge(),
+      const SizedBox(height: 20),
+      Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Hızlı analiz', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        const SizedBox(height: 8), const Text('8–12 saniyelik örnekle bakım önerileri alın.'),
+        const SizedBox(height: 16), FilledButton.icon(onPressed: () => context.push('/audio-record'), icon: const Icon(Icons.mic_none), label: const Text('Ses analizi başlat')),
+      ]))),
+      const SizedBox(height: 20), SectionTitle('Son uyarılar', action: TextButton(onPressed: () => context.go('/notifications'), child: const Text('Tümü'))),
+      if (notifications.isEmpty) const Text('Yeni bildirim yok.') else ...notifications.take(2).map((item) => ListTile(leading: const Icon(Icons.notifications_none), title: Text(item.title), subtitle: Text(item.body))),
+      const SizedBox(height: 12), const SafetyNotice(compact: true),
+    ]);
+  }
+}
+
+class MonitoringScreen extends ConsumerWidget {
+  const MonitoringScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(monitoringViewModelProvider);
+    final session = state.valueOrNull;
+    return ListView(padding: const EdgeInsets.all(20), children: [
+      Text('İzleme', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8), const Text('Canlı izleme, örnek ortam verisi ile simüle edilir.'),
+      const SizedBox(height: 24), Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
+        Icon(session == null ? Icons.sensors_off_outlined : Icons.sensors, size: 56),
+        const SizedBox(height: 12), Text(session == null ? 'İzleme kapalı' : 'İzleme aktif', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 6), Text(session == null ? 'Başlattığınızda ortam seviyesi ve örnek uyarılar görünür.' : 'Oturum devam ediyor.'),
+        const SizedBox(height: 16),
+        FilledButton(onPressed: state.isLoading ? null : () async {
+          if (session == null) {
+            final next = await ref.read(monitoringViewModelProvider.notifier).start();
+            if (next != null && context.mounted) context.push('/live-monitoring/${next.id}');
+          } else { await ref.read(monitoringViewModelProvider.notifier).stop(session.id); }
+        }, child: Text(session == null ? 'İzlemeyi başlat' : 'İzlemeyi durdur')),
+      ]))),
+    ]);
+  }
+}
+
+class AudioRecordScreen extends ConsumerWidget {
+  const AudioRecordScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(audioRecordViewModelProvider);
+    final remainingSeconds = state.phase == AudioRecordPhase.recording
+        ? (10 * (1 - state.recordingProgress)).ceil().clamp(0, 10)
+        : 10;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Ses analizi')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          const LocalCaptureBadge(),
+          const SizedBox(height: 20),
+          Center(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 132,
+                  height: 132,
+                  child: CircularProgressIndicator(
+                    value: state.phase == AudioRecordPhase.recording
+                        ? state.recordingProgress
+                        : null,
+                    strokeWidth: 6,
+                  ),
+                ),
+                Icon(
+                  state.phase == AudioRecordPhase.recording
+                      ? Icons.mic
+                      : Icons.mic_none_rounded,
+                  size: 72,
+                  color: state.phase == AudioRecordPhase.recording
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            switch (state.phase) {
+              AudioRecordPhase.recording =>
+                'Kaydediliyor · $remainingSeconds sn kaldı',
+              AudioRecordPhase.analysing => 'Kayıt analiz ediliyor...',
+              AudioRecordPhase.error => 'Kayıt başarısız',
+              AudioRecordPhase.idle => '8–12 saniyelik örnek',
+            },
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            state.phase == AudioRecordPhase.recording
+                ? 'Telefonu bebeğe yakın tutun; ortam mümkün olduğunca sakin olsun.'
+                : 'Mikrofon yalnızca bu ekranda açılır. Ham ses cihazda kalır ve analiz sonrası silinir.',
+            textAlign: TextAlign.center,
+          ),
+          if (state.errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              state.errorMessage!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 20),
+          const SafetyNotice(compact: true),
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: state.isBusy
+                ? null
+                : () async {
+                    final record = await ref
+                        .read(audioRecordViewModelProvider.notifier)
+                        .startAnalysis();
+                    if (record != null && context.mounted) {
+                      context.go('/prediction/${record.id}');
+                    }
+                  },
+            icon: state.isBusy
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.fiber_manual_record),
+            label: Text(
+              switch (state.phase) {
+                AudioRecordPhase.recording => 'Kaydediliyor...',
+                AudioRecordPhase.analysing => 'Analiz ediliyor...',
+                _ => 'Kaydı başlat',
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiveMonitoringScreen extends ConsumerStatefulWidget {
+  const LiveMonitoringScreen({required this.sessionId, super.key});
+  final String sessionId;
+  @override
+  ConsumerState<LiveMonitoringScreen> createState() => _LiveMonitoringScreenState();
+}
+
+class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
+  StreamSubscription<MonitoringSession>? subscription;
+  MonitoringSession? session;
+  @override
+  void initState() {
+    super.initState();
+    subscription = ref.read(monitoringRepositoryProvider).observe(widget.sessionId).listen((event) => mounted ? setState(() => session = event) : null);
+  }
+  @override
+  void dispose() { subscription?.cancel(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Canlı izleme')), body: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
+    const DemoBadge(), const Spacer(),
+    Icon(Icons.equalizer, size: 112, color: Theme.of(context).colorScheme.primary),
+    const SizedBox(height: 20), Text('${session?.environmentLevel ?? 28} dB', style: Theme.of(context).textTheme.displaySmall),
+    const Text('Örnek ortam seviyesi'), const Spacer(),
+    const Card(child: ListTile(leading: const Icon(Icons.info_outline), title: const Text('Canlı veri simülasyonu'), subtitle: const Text('Gerçek WebSocket ve cihaz bağlantısı bu aşamada etkin değildir.'))),
+    FilledButton.tonal(onPressed: () async { await ref.read(monitoringViewModelProvider.notifier).stop(widget.sessionId); if (mounted) context.go('/monitoring'); }, child: const Text('İzlemeyi durdur')),
+  ])));
+}
+
+class PredictionScreen extends ConsumerWidget {
+  const PredictionScreen({required this.analysisId, super.key});
+  final String analysisId;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return FutureBuilder(
+      future: ref.read(analysisRepositoryProvider).getById(analysisId),
+      builder: (context, snapshot) {
+        final record = snapshot.data;
+        if (!snapshot.hasData) return const Scaffold(body: AppLoading());
+        final analysis = record!.analysis;
+        return Scaffold(appBar: AppBar(title: const Text('Analiz sonucu')), body: ListView(padding: const EdgeInsets.all(20), children: [
+          if (analysis.isDemo) const DemoBadge() else const LocalCaptureBadge(),
+          const SizedBox(height: 22),
+          Text('En olası ihtiyaç', style: Theme.of(context).textTheme.titleMedium),
+          Text(analysis.label, style: Theme.of(context).textTheme.headlineLarge),
+          if (analysis.need != CryNeed.uncertain)
+            Text('${analysis.confidenceLabel} · ${(analysis.probability * 100).round()}% olasılık'),
+          const SizedBox(height: 24), Text('Deneyebileceğiniz adımlar', style: Theme.of(context).textTheme.titleLarge),
+          ...analysis.advice.map((text) => ListTile(leading: const Icon(Icons.check_circle_outline), title: Text(text))),
+          const SizedBox(height: 12), const SafetyNotice(),
+          const SizedBox(height: 16), Text('Bu öneri yardımcı oldu mu?', style: Theme.of(context).textTheme.titleMedium),
+          Wrap(spacing: 8, children: [
+            OutlinedButton(onPressed: () => ref.read(analysisRepositoryProvider).submitFeedback(analysisId, true), child: const Text('Evet')),
+            OutlinedButton(onPressed: () => ref.read(analysisRepositoryProvider).submitFeedback(analysisId, false), child: const Text('Hayır')),
+          ]),
+        ]));
+      },
+    );
+  }
+}
+
+class HistoryScreen extends ConsumerWidget {
+  const HistoryScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final history = ref.watch(historyProvider);
+    return history.when(
+      loading: () => const AppLoading(),
+      error: (_, __) => const Center(child: Text('Geçmiş yüklenemedi.')),
+      data: (records) => ListView(padding: const EdgeInsets.all(20), children: [
+        Text('Geçmiş', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        const Text('Bu cihazdaki demo analiz sonuçları.'),
+        const SizedBox(height: 20),
+        if (records.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('Henüz analiz yok. Ana sayfadan bir ses örneği başlatın.')))
+        else
+          ...records.map((record) => Card(child: ListTile(
+            leading: const Icon(Icons.graphic_eq),
+            title: Text(record.analysis.label),
+            subtitle: Text('${record.analysis.confidenceLabel} · ${(record.analysis.probability * 100).round()}%'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/prediction/${record.id}'),
+          ))),
+      ]),
+    );
+  }
+}
+
+class BabyProfileScreen extends ConsumerStatefulWidget {
+  const BabyProfileScreen({super.key});
+  @override
+  ConsumerState<BabyProfileScreen> createState() => _BabyProfileScreenState();
+}
+
+class _BabyProfileScreenState extends ConsumerState<BabyProfileScreen> {
+  final name = TextEditingController();
+  final notes = TextEditingController();
+  @override
+  void dispose() { name.dispose(); notes.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final profile = ref.watch(babyProfileProvider);
+    return profile.when(
+      loading: () => const Scaffold(body: AppLoading()),
+      error: (_, __) => const Scaffold(body: Center(child: Text('Profil yüklenemedi.'))),
+      data: (value) {
+        if (name.text.isEmpty) { name.text = value.name; notes.text = value.notes; }
+        return Scaffold(appBar: AppBar(title: const Text('Bebek profili')), body: ListView(padding: const EdgeInsets.all(20), children: [
+          CircleAvatar(
+            radius: 36,
+            child: Text(value.name.substring(0, 1).toUpperCase()),
+          ),
+          const SizedBox(height: 20),
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'Bebeğin adı')),
+          const SizedBox(height: 14),
+          ListTile(contentPadding: EdgeInsets.zero, title: const Text('Doğum tarihi'), subtitle: Text('${value.birthDate.day}.${value.birthDate.month}.${value.birthDate.year}'), leading: const Icon(Icons.cake_outlined)),
+          TextField(controller: notes, maxLines: 3, decoration: const InputDecoration(labelText: 'Bakım notları')),
+          const SizedBox(height: 20),
+          FilledButton(onPressed: () async {
+            await ref.read(babyRepositoryProvider).saveProfile(value.copyWith(name: name.text, notes: notes.text));
+            ref.invalidate(babyProfileProvider);
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil kaydedildi.')));
+          }, child: const Text('Kaydet')),
+        ]));
+      },
+    );
+  }
+}
+
+class NotificationsScreen extends ConsumerWidget {
+  const NotificationsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifications = ref.watch(notificationsProvider);
+    return notifications.when(
+      loading: () => const AppLoading(),
+      error: (_, __) => const Center(child: Text('Bildirimler yüklenemedi.')),
+      data: (items) => ListView(padding: const EdgeInsets.all(20), children: [
+        SectionTitle('Bildirimler', action: TextButton(onPressed: () async {
+          await ref.read(notificationRepositoryProvider).markAllRead();
+          ref.invalidate(notificationsProvider);
+        }, child: const Text('Tümünü oku'))),
+        const SizedBox(height: 8),
+        if (items.isEmpty) const Text('Bildirim yok.') else ...items.map((item) => Card(child: ListTile(
+          leading: Icon(item.severity == NotificationSeverity.critical ? Icons.warning_amber : Icons.notifications_none),
+          title: Text(item.title, style: item.isRead ? null : const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text(item.body),
+          onTap: () => context.go('/monitoring'),
+        ))),
+      ]),
+    );
+  }
+}
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    return settings.when(
+      loading: () => const AppLoading(),
+      error: (_, __) => const Center(child: Text('Ayarlar yüklenemedi.')),
+      data: (value) => ListView(padding: const EdgeInsets.all(20), children: [
+        Text('Ayarlar', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        SwitchListTile(
+          value: value.notificationsEnabled,
+          title: const Text('Bildirimler'),
+          subtitle: const Text('İzleme uyarıları ve hatırlatmalar'),
+          onChanged: (next) async {
+            await ref.read(settingsRepositoryProvider).save(value.copyWith(notificationsEnabled: next));
+            ref.invalidate(settingsProvider);
+          },
+        ),
+        SwitchListTile(
+          value: value.researchConsent,
+          title: const Text('Araştırma geri bildirimi'),
+          subtitle: const Text('Kapalı. Açmak ses kaydı göndermez; üretimde ayrıca açık rıza istenir.'),
+          onChanged: (next) async {
+            await ref.read(settingsRepositoryProvider).save(value.copyWith(researchConsent: next));
+            ref.invalidate(settingsProvider);
+          },
+        ),
+        const Divider(),
+        ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('Gizlilik ve KVKK'), onTap: () => showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('Gizlilik'), content: Text('Ham ses bu demo uygulamada saklanmaz veya gönderilmez.')))),
+        ListTile(leading: const Icon(Icons.logout), title: const Text('Çıkış yap'), onTap: () async {
+          await ref.read(authRepositoryProvider).signOut();
+          if (context.mounted) context.go('/login');
+        }),
+      ]),
+    );
+  }
+}
+
+class PremiumScreen extends ConsumerWidget {
+  const PremiumScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final subscription = ref.watch(subscriptionProvider);
+    return subscription.when(
+      loading: () => const Scaffold(body: AppLoading()),
+      error: (_, __) => const Scaffold(body: Center(child: Text('Plan yüklenemedi.'))),
+      data: (value) => Scaffold(appBar: AppBar(title: const Text('BabySense Premium')), body: ListView(padding: const EdgeInsets.all(20), children: [
+        Icon(Icons.workspace_premium_outlined, size: 72, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(height: 16), Text(value.planName, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 24),
+        const Card(child: Padding(padding: EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Premium ile', style: TextStyle(fontWeight: FontWeight.bold)),
+          SizedBox(height: 10),
+          Text('• Gelişmiş geçmiş özetleri\n• Bakım verenlerle paylaşım\n• Öncelikli deneysel özellikler'),
+        ]))),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: value.isPremium ? null : () async {
+          await ref.read(premiumRepositoryProvider).activateMockPremium();
+          ref.invalidate(subscriptionProvider);
+        }, child: Text(value.isPremium ? 'Premium aktif' : 'Demo Premium’u etkinleştir')),
+        const SizedBox(height: 8), const Text('Ödeme alınmaz; bu ekran yalnız abonelik akışının mock sürümüdür.', textAlign: TextAlign.center),
+      ])),
+    );
+  }
+}

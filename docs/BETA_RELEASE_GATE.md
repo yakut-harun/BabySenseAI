@@ -1,0 +1,32 @@
+# Closed beta release gate
+
+Do not release a public build until every item below has evidence attached.
+
+## Product and clinical safety
+
+- [ ] Turkish disclaimer, red flags, and calming guidance reviewed by a licensed
+  paediatric clinician.
+- [ ] Low-confidence and abstention experience tested with caregivers.
+- [ ] Store listing contains no diagnostic, treatment, or unvalidated accuracy claim.
+
+## Privacy and security
+
+- [ ] Microphone permission rationale and KVKK notice approved.
+- [ ] Audio is verified by network inspection to stay on-device unless a separate
+  explicit consent is provided.
+- [ ] Local history is encrypted, user-deletable, and covered by a retention policy.
+- [ ] Consent withdrawal is independent from basic app operation.
+
+## Model evidence
+
+- [ ] Dataset provenance, licence, and consent manifest pass `ml/validate_manifest.py`.
+- [ ] Test split is baby-disjoint from training and validation.
+- [ ] Class-wise precision/recall/F1, calibration, abstention, device, age, and
+  noise breakdowns are recorded in a model card.
+- [ ] p95 inference latency and battery impact are tested on the target-device matrix.
+
+## Pilot operations
+
+- [ ] 50–100 consenting caregivers are enrolled with a support and incident path.
+- [ ] A misleading-result incident has an owner, triage SLA, and model rollback plan.
+- [ ] Go/no-go decision records safety, model, privacy, and retention evidence.

@@ -1,0 +1,105 @@
+# Model POC gate
+
+This directory contains the BabySense AI training pipeline: dataset download,
+preprocessing, manifest validation, model training, evaluation and TFLite export.
+
+## Quick start
+
+From the repository root:
+
+```bash
+cd ml
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements.txt
+python run_pipeline.py
+```
+
+Partial runs:
+
+```bash
+python scripts/download_datasets.py
+python scripts/preprocess.py
+python scripts/build_manifest.py
+python training/train.py
+python training/evaluate.py
+python training/export_tflite.py
+```
+
+Stop before training:
+
+```bash
+python run_pipeline.py --skip-train
+```
+
+## Pipeline stages
+
+| Stage | Script | Output |
+|---|---|---|
+| Download | `scripts/download_datasets.py` | `data/raw/donateacry/` |
+| Audit | `scripts/audit_datasets.py` | `data/reports/dataset_audit.json` |
+| Preprocess | `scripts/preprocess.py` | `data/processed/` (16 kHz mono WAV) |
+| Manifest | `scripts/build_manifest.py` | `data/manifests/v1_manifest.csv` |
+| Train | `training/train.py` | `models/checkpoints/best.keras` |
+| Evaluate | `training/evaluate.py` | `models/checkpoints/evaluation_report.json` |
+| Export | `training/export_tflite.py` | `models/export/mobilenetv3_small_cry_v1.tflite` |
+
+The audit is a hard admission boundary: datasets without a verified mapping to
+the three care-need labels are reported and excluded. In particular, the cached
+`infant-cry-dataset` is a cry/non-cry corpus, so it is not valid training data
+for `hunger`, `discomfort`, or `fussiness`.
+
+## Dataset (POC)
+
+**Donate-a-Cry** ([GitHub](https://github.com/gveres/donateacry-corpus)) — ODbL license.
+Verify commercial use with legal review before public release.
+
+Label mapping:
+
+| Source folder | BabySense label |
+|---|---|
+| `hungry` | hunger |
+| `belly_pain`, `discomfort` | discomfort |
+| `burping`, `tired` | fussiness |
+
+## Gates
+
+1. `python validate_manifest.py data/manifests/v1_manifest.csv` — consent, license, baby-disjoint split.
+2. Independent test metrics and model card before copying any model to `assets/models/`.
+3. Clinical safety review of Turkish copy before public beta.
+4. `models/checkpoints/deployment_gate.json` must permit the POC export. A
+   blocked gate means no TFLite model is produced.
+
+## Target experiment
+
+- Input: 16 kHz, mono, 8–12 second clips (7 s Donate-a-Cry clips padded to 8 s).
+- Features: log-Mel spectrogram (128 bands, 25 ms / 10 ms).
+- Model: MobileNetV3-small baseline.
+- Labels: `hunger`, `discomfort`, `fussiness`.
+- Deployment: int8-quantized TFLite with metadata sidecar.
+
+No model may be added to Flutter `assets/models/` unless evaluation gates pass and
+`docs/BETA_RELEASE_GATE.md` requirements are met.
+
+## Reports
+
+- `data/reports/dataset_audit.json`: label/provenance admission report.
+- `models/checkpoints/training_run.json`: reproducibility metadata and split counts.
+- `models/checkpoints/evaluation_report.json`: calibrated threshold, coverage,
+  macro F1, confusion matrix and calibration error.
+- `models/checkpoints/deployment_gate.json`: POC-only / not-deployable decision.
+
+Run these commands on Windows after activating `.venv`:
+
+```powershell
+python scripts/audit_datasets.py
+python run_pipeline.py --skip-download
+```
+
+This is a research POC. It does not diagnose pain, illness, or an emergency.

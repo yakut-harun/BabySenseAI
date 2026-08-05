@@ -1,0 +1,7 @@
+# Pipeline outputs (regenerate locally)
+data/raw/
+data/processed/
+models/
+
+# Keep manifest folder
+!data/manifests/

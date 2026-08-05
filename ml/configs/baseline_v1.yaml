@@ -1,0 +1,30 @@
+model:
+  name: mobilenetv3_small_cry_v1
+  architecture: mobilenetv3_small
+  input_shape: [128, 256, 3]
+
+training:
+  epochs: 20
+  batch_size: 32
+  learning_rate: 0.001
+  validation_split_from_manifest: true
+  early_stopping_patience: 5
+  random_seed: 42
+
+features:
+  sample_rate_hz: 16000
+  n_mels: 128
+  n_fft: 400
+  hop_length: 160
+  time_frames: 256
+  feature_schema_version: logmel-v1
+
+export:
+  quantize: int8
+  representative_samples: 100
+
+paths:
+  manifest: data/manifests/v1_manifest.csv
+  processed_dir: data/processed
+  checkpoint_dir: models/checkpoints
+  export_dir: models/export

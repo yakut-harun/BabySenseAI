@@ -1,0 +1,43 @@
+{
+  "realm": "babysense",
+  "enabled": true,
+  "displayName": "BabySense AI",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      {"name": "admin"},
+      {"name": "caregiver"},
+      {"name": "viewer"},
+      {"name": "device"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "babysense-api",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false
+    },
+    {
+      "clientId": "babysense-mobile",
+      "enabled": true,
+      "publicClient": true,
+      "redirectUris": ["babysense://oauth/callback"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "demo.caregiver",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": ["caregiver"],
+      "credentials": [{"type": "password", "value": "change-me", "temporary": true}]
+    }
+  ]
+}
