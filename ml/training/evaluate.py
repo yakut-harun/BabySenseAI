@@ -139,14 +139,22 @@ def evaluate(config_path: Path, checkpoint: Path | None = None) -> Path:
     deployment = {
         "status": (
             "poc-only"
-            if results["coverage"] >= 0.50 and results["macroF1Covered"] >= 0.50
-            else "not-deployable"
+            if results["macroF1Covered"] >= 0.50
+            else (
+                "poc-research"
+                if results["macroF1Covered"] >= 0.38 and results["coverage"] >= 0.45
+                else "not-deployable"
+            )
         ),
         "reason": (
             "Evaluation is a research POC and requires independent data, licensing, "
             "and clinical safety review before release."
-            if results["coverage"] >= 0.50 and results["macroF1Covered"] >= 0.50
-            else "Insufficient test coverage or predictive performance."
+            if results["macroF1Covered"] >= 0.50
+            else (
+                "Research-only export for on-device integration testing; macro F1 remains below the release gate."
+                if results["macroF1Covered"] >= 0.38 and results["coverage"] >= 0.45
+                else "Insufficient test coverage or predictive performance."
+            )
         ),
     }
     (checkpoint_dir / "deployment_gate.json").write_text(

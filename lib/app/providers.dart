@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local/local_store.dart';
+import '../data/repositories/hybrid_auth_repository.dart';
 import '../data/repositories/local_repositories.dart';
 import '../data/repositories/mock_repositories.dart';
+import '../services/backend_auth_service.dart';
+import '../services/babysense_api_client.dart';
 import '../domain/entities/app_models.dart';
 import '../domain/repositories/app_repositories.dart';
 import '../domain/usecases/app_usecases.dart';
@@ -26,8 +29,15 @@ final captureAudioAnalysisServiceProvider =
 final preferencesRepositoryProvider = Provider<AppPreferencesRepository>(
   (ref) => LocalAppPreferencesRepository(ref.watch(localStoreProvider)),
 );
+final backendAuthServiceProvider = Provider((ref) => BackendAuthService());
+final apiClientProvider = Provider(
+  (ref) => BabysenseApiClient(authService: ref.watch(backendAuthServiceProvider)),
+);
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => LocalAuthRepository(ref.watch(localStoreProvider)),
+  (ref) => HybridAuthRepository(
+    store: ref.watch(localStoreProvider),
+    backendAuth: ref.watch(backendAuthServiceProvider),
+  ),
 );
 final babyRepositoryProvider = Provider<BabyProfileRepository>(
   (ref) => LocalBabyProfileRepository(ref.watch(localStoreProvider)),
@@ -36,6 +46,7 @@ final analysisRepositoryProvider = Provider<LocalAnalysisRepository>(
   (ref) => LocalAnalysisRepository(
     ref.watch(localStoreProvider),
     ref.watch(captureAudioAnalysisServiceProvider),
+    ref.watch(apiClientProvider),
   ),
 );
 final monitoringRepositoryProvider = Provider<MonitoringRepository>(
@@ -87,11 +98,23 @@ class AuthViewModel extends StateNotifier<AsyncValue<void>> {
     });
     return !state.hasError;
   }
+
+  Future<bool> signInWithKeycloak() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      await _repository.signInWithKeycloak();
+    });
+    return !state.hasError;
+  }
 }
 
 final authViewModelProvider =
     StateNotifierProvider<AuthViewModel, AsyncValue<void>>(
   (ref) => AuthViewModel(ref.watch(authRepositoryProvider)),
+);
+
+final backendAuthEnabledProvider = FutureProvider<bool>(
+  (ref) => ref.watch(authRepositoryProvider).isBackendAuthEnabled,
 );
 
 enum AudioRecordPhase { idle, recording, analysing, error }

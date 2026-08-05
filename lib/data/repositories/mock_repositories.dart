@@ -54,6 +54,12 @@ class MockAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AppUser> signInWithKeycloak() async => signIn('demo@babysense.ai', 'demo');
+
+  @override
+  Future<bool> get isBackendAuthEnabled async => false;
+
+  @override
   Future<void> signOut() async => _store.user = null;
 }
 

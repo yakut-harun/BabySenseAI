@@ -1,0 +1,9 @@
+{
+  "sampleRateHz": 16000,
+  "nFft": 400,
+  "hopLength": 160,
+  "nMels": 128,
+  "timeFrames": 256,
+  "melFmin": 80.0,
+  "melFmax": 4000.0
+}

@@ -1,6 +1,9 @@
+import 'package:uuid/uuid.dart';
+
 import '../../domain/entities/app_models.dart';
 import '../../domain/repositories/app_repositories.dart';
 import '../../services/audio_analysis_service.dart';
+import '../../services/babysense_api_client.dart';
 import 'local_store.dart';
 
 class LocalAppPreferencesRepository implements AppPreferencesRepository {
@@ -40,6 +43,14 @@ class LocalAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AppUser> signInWithKeycloak() async {
+    throw UnsupportedError('Keycloak girişi yalnızca backend etkinken kullanılabilir.');
+  }
+
+  @override
+  Future<bool> get isBackendAuthEnabled async => false;
+
+  @override
   Future<void> signOut() async => _store.saveUser(null);
 }
 
@@ -57,18 +68,31 @@ class LocalBabyProfileRepository implements BabyProfileRepository {
 }
 
 class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
-  LocalAnalysisRepository(this._store, this._service);
+  LocalAnalysisRepository(this._store, this._service, [this._apiClient]);
   final LocalAppStore _store;
   final AudioAnalysisService _service;
+  final BabysenseApiClient? _apiClient;
 
   @override
   Future<AnalysisRecord> analyseRecording() async {
     final record = AnalysisRecord(
-      id: 'analysis-${DateTime.now().millisecondsSinceEpoch}',
+      id: const Uuid().v4(),
       analysis: await _service.analyse(),
     );
     final history = [record, ..._store.analysisHistory];
     await _store.saveAnalysisHistory(history);
+
+    final apiClient = _apiClient;
+    if (apiClient != null) {
+      try {
+        await apiClient.submitOnDeviceResult(
+          observationId: record.id,
+          analysis: record.analysis,
+        );
+      } catch (_) {
+        // Backend sync is best-effort in the MVP.
+      }
+    }
     return record;
   }
 

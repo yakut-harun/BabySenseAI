@@ -49,6 +49,60 @@ def rows_for_split(rows: list[ManifestRow], split: str) -> list[ManifestRow]:
     return [row for row in rows if row.split == split]
 
 
+def filter_rows_by_source(
+    rows: list[ManifestRow],
+    sources: list[str] | None,
+) -> list[ManifestRow]:
+    if not sources:
+        return rows
+    allowed = set(sources)
+    return [row for row in rows if row.source in allowed]
+
+
+def oversample_training_xy(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    target_per_class: int | None = None,
+    min_per_class: int | None = None,
+    augment: bool = False,
+    seed: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Upsample minority classes without inflating already abundant labels."""
+    rng = np.random.default_rng(seed)
+    features: list[np.ndarray] = []
+    labels: list[int] = []
+
+    for label_index in range(len(LABEL_TO_INDEX)):
+        class_mask = y == label_index
+        class_samples = x[class_mask]
+        if len(class_samples) == 0:
+            continue
+
+        desired = len(class_samples)
+        if min_per_class is not None:
+            desired = max(desired, min_per_class)
+        if target_per_class is not None:
+            desired = max(desired, target_per_class)
+
+        for sample in class_samples:
+            features.append(sample)
+            labels.append(label_index)
+
+        remaining = desired - len(class_samples)
+        while remaining > 0:
+            pick = class_samples[rng.integers(0, len(class_samples))]
+            sample = augment_log_mel_rgb(pick) if augment else pick
+            features.append(sample)
+            labels.append(label_index)
+            remaining -= 1
+
+    order = rng.permutation(len(features))
+    balanced_x = np.stack([features[index] for index in order], axis=0)
+    balanced_y = np.array([labels[index] for index in order], dtype=np.int32)
+    return balanced_x, balanced_y
+
+
 def build_xy(
     rows: list[ManifestRow],
     *,

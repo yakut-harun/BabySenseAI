@@ -8,8 +8,10 @@ abstract interface class AppPreferencesRepository {
 abstract interface class AuthRepository {
   Future<AppUser?> currentUser();
   Future<AppUser> signIn(String email, String password);
+  Future<AppUser> signInWithKeycloak();
   Future<AppUser> register(String name, String email, String password);
   Future<void> signOut();
+  Future<bool> get isBackendAuthEnabled;
 }
 
 abstract interface class BabyProfileRepository {

@@ -3,21 +3,26 @@ import 'audio_analysis_service.dart';
 import 'audio_capture_service.dart';
 import 'audio_quality_gate.dart';
 import 'audio_signal_metrics.dart';
+import 'log_mel_feature_extractor.dart';
+import 'tflite_cry_classifier.dart';
 
 /// Records a real clip, runs the quality gate, and returns an honest result.
-///
-/// When no validated TFLite model is bundled, accepted clips still return
-/// [CryNeed.uncertain] instead of fabricating a class label.
 final class CaptureAudioAnalysisService implements AudioAnalysisService {
   CaptureAudioAnalysisService({
     required AudioCapturePort capture,
     AudioQualityGate qualityGate = const AudioQualityGate(),
+    LogMelFeatureExtractor? featureExtractor,
+    TfliteCryClassifier? classifier,
     this.recordingDurationSeconds = 10,
   })  : _capture = capture,
-        _qualityGate = qualityGate;
+        _qualityGate = qualityGate,
+        _featureExtractor = featureExtractor,
+        _classifier = classifier;
 
   final AudioCapturePort _capture;
   final AudioQualityGate _qualityGate;
+  final LogMelFeatureExtractor? _featureExtractor;
+  final TfliteCryClassifier? _classifier;
   final int recordingDurationSeconds;
 
   void Function(double progress)? onRecordingProgress;
@@ -51,17 +56,19 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
         return _uncertain(advice: [quality.message!]);
       }
 
-      return CryAnalysis(
-        need: CryNeed.uncertain,
-        confidence: Confidence.low,
-        probability: 0,
+      final classifier = _classifier;
+      final featureExtractor = _featureExtractor;
+      if (classifier != null && featureExtractor != null) {
+        final modelInput = featureExtractor.pcmToModelInput(clip.pcmSamples);
+        return classifier.classify(modelInput.toList());
+      }
+
+      return _uncertain(
         advice: const [
           'Kayıt kalitesi analiz için yeterli görünüyor.',
           'Sınıflandırma modeli henüz cihaza yüklenmedi; bir sonraki sürümde tahmin üretilecek.',
           'Ağlama sürerse veya endişe duyarsanız sağlık uzmanına başvurun.',
         ],
-        createdAt: DateTime.now(),
-        isDemo: false,
       );
     } on AudioCaptureException catch (error) {
       return _uncertain(advice: [error.message]);

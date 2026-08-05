@@ -56,6 +56,9 @@ ml/data/raw/
 ml/data/processed/
 ml/models/
 
+# Large numpy sidecars (JSON mel basis is used on-device)
+assets/models/*.npy
+
 # Secrets and local env
 .env
 *.env.local

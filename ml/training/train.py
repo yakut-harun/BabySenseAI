@@ -20,8 +20,14 @@ from tensorflow.keras.utils import register_keras_serializable
 ML_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ML_ROOT))
 
-from shared.constants import ALLOWED_LABELS  # noqa: E402
-from training.dataset import build_xy, load_manifest, rows_for_split  # noqa: E402
+from shared.constants import ALLOWED_LABELS, LABEL_TO_INDEX  # noqa: E402
+from training.dataset import (  # noqa: E402
+    build_xy,
+    filter_rows_by_source,
+    load_manifest,
+    oversample_training_xy,
+    rows_for_split,
+)
 
 
 class MacroF1Callback(keras.callbacks.Callback):
@@ -146,11 +152,27 @@ def train(config_path: Path) -> Path:
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     rows = load_manifest(manifest_path)
+    allowed_sources = config["training"].get("sources")
+    train_sources = config["training"].get("train_sources")
+    if allowed_sources:
+        rows = filter_rows_by_source(rows, list(allowed_sources))
+
     train_rows = rows_for_split(rows, "train")
+    if train_sources:
+        train_rows = filter_rows_by_source(train_rows, list(train_sources))
     val_rows = rows_for_split(rows, "validation")
 
     augment = bool(config["training"].get("augment", False))
     x_train, y_train = build_xy(train_rows, augment=augment)
+    if config["training"].get("oversample_minority"):
+        x_train, y_train = oversample_training_xy(
+            x_train,
+            y_train,
+            target_per_class=config["training"].get("oversample_target_per_class"),
+            min_per_class=config["training"].get("oversample_min_per_class"),
+            augment=augment,
+            seed=seed,
+        )
     x_val, y_val = build_xy(val_rows)
 
     class_values = np.arange(len(ALLOWED_LABELS))
@@ -162,6 +184,10 @@ def train(config_path: Path) -> Path:
     class_weight = {
         int(index): float(weight) for index, weight in enumerate(class_weights_array)
     }
+    multipliers = config["training"].get("class_weight_multipliers") or {}
+    for label, multiplier in multipliers.items():
+        if label in ALLOWED_LABELS:
+            class_weight[LABEL_TO_INDEX[label]] *= float(multiplier)
 
     model_config = config["model"]
     model, base = build_model(
@@ -193,17 +219,59 @@ def train(config_path: Path) -> Path:
     ]
 
     freeze_epochs = int(model_config.get("freeze_base_epochs", 0))
-    if freeze_epochs > 0 and model_config.get("pretrained"):
-        history = model.fit(
-            x_train,
-            y_train,
+    use_balanced_batches = bool(config["training"].get("balanced_batch_sampling", False))
+    fit_kwargs = {
+        "batch_size": config["training"]["batch_size"],
+        "class_weight": class_weight,
+        "callbacks": callbacks,
+        "verbose": 1,
+    }
+
+    def run_fit(
+        train_x: np.ndarray,
+        train_y: np.ndarray,
+        *,
+        epochs: int,
+        initial_epoch: int = 0,
+    ):
+        if use_balanced_batches:
+            class_datasets = []
+            weights = []
+            for label_index in range(len(ALLOWED_LABELS)):
+                class_x = train_x[train_y == label_index]
+                if len(class_x) == 0:
+                    continue
+                dataset = tf.data.Dataset.from_tensor_slices((class_x, np.full(len(class_x), label_index, dtype=np.int32)))
+                dataset = dataset.shuffle(min(len(class_x), 128), seed=seed).repeat()
+                class_datasets.append(dataset)
+                weights.append(1.0)
+            sampling = tf.data.Dataset.sample_from_datasets(
+                class_datasets,
+                weights=weights,
+                stop_on_empty_dataset=False,
+            )
+            steps = max(len(train_y) // config["training"]["batch_size"], 1)
+            train_dataset = sampling.batch(config["training"]["batch_size"]).take(steps)
+            return model.fit(
+                train_dataset,
+                validation_data=(x_val, y_val),
+                epochs=epochs,
+                initial_epoch=initial_epoch,
+                steps_per_epoch=steps,
+                **{key: value for key, value in fit_kwargs.items() if key != "batch_size"},
+            )
+
+        return model.fit(
+            train_x,
+            train_y,
             validation_data=(x_val, y_val),
-            epochs=freeze_epochs,
-            batch_size=config["training"]["batch_size"],
-            class_weight=class_weight,
-            callbacks=callbacks,
-            verbose=1,
+            epochs=epochs,
+            initial_epoch=initial_epoch,
+            **fit_kwargs,
         )
+
+    if freeze_epochs > 0 and model_config.get("pretrained"):
+        history = run_fit(x_train, y_train, epochs=freeze_epochs)
         base.trainable = True
         compile_model(
             model,
@@ -215,15 +283,10 @@ def train(config_path: Path) -> Path:
             focal_gamma=float(config["training"].get("focal_gamma", 2.0)),
         )
         remaining_epochs = max(config["training"]["epochs"] - freeze_epochs, 1)
-        fine_tune_history = model.fit(
+        fine_tune_history = run_fit(
             x_train,
             y_train,
-            validation_data=(x_val, y_val),
             epochs=remaining_epochs,
-            batch_size=config["training"]["batch_size"],
-            class_weight=class_weight,
-            callbacks=callbacks,
-            verbose=1,
             initial_epoch=len(history.history["loss"]),
         )
         history.history = {
@@ -231,15 +294,10 @@ def train(config_path: Path) -> Path:
             for key in set(history.history) | set(fine_tune_history.history)
         }
     else:
-        history = model.fit(
+        history = run_fit(
             x_train,
             y_train,
-            validation_data=(x_val, y_val),
             epochs=config["training"]["epochs"],
-            batch_size=config["training"]["batch_size"],
-            class_weight=class_weight,
-            callbacks=callbacks,
-            verbose=1,
         )
 
     run_meta = {
@@ -275,7 +333,7 @@ def main() -> int:
     parser.add_argument(
         "--config",
         type=Path,
-        default=ML_ROOT / "configs" / "baseline_v2.yaml",
+        default=ML_ROOT / "configs" / "baseline_v4.yaml",
     )
     args = parser.parse_args()
     train(args.config)

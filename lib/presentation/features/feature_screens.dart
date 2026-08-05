@@ -126,6 +126,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(authViewModelProvider);
+    final backendAuth = ref.watch(backendAuthEnabledProvider);
     return AuthScaffold(
       title: 'Tekrar hoş geldiniz',
       subtitle: 'Bebeğinizin rutinlerini takip etmeye devam edin.',
@@ -133,6 +134,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-posta')),
         const SizedBox(height: 12),
         TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Parola')),
+        const SizedBox(height: 12),
+        backendAuth.when(
+          data: (enabled) => enabled
+              ? OutlinedButton.icon(
+                  onPressed: state.isLoading
+                      ? null
+                      : () async {
+                          if (await ref
+                                  .read(authViewModelProvider.notifier)
+                                  .signInWithKeycloak() &&
+                              mounted) {
+                            context.go('/home');
+                          }
+                        },
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(state.isLoading ? 'Keycloak...' : 'Keycloak ile giriş'),
+                )
+              : const SizedBox.shrink(),
+          loading: () => const SizedBox(height: 40, child: LinearProgressIndicator()),
+          error: (_, __) => const SizedBox.shrink(),
+        ),
       ],
       actionLabel: state.isLoading ? 'Giriş yapılıyor...' : 'Giriş yap',
       onAction: state.isLoading ? null : () async {

@@ -14,6 +14,11 @@ dependencies:
   permission_handler: ^11.4.0
   record: ^6.0.0
   shared_preferences: ^2.5.3
+  tflite_flutter: ^0.11.0
+  flutter_appauth: ^9.0.0
+  flutter_secure_storage: ^9.2.4
+  http: ^1.2.2
+  uuid: ^4.5.1
 
 dev_dependencies:
   flutter_test:
@@ -22,3 +27,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/models/
