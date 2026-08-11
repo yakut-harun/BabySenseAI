@@ -1,0 +1,51 @@
+model:
+  name: mobilenetv3_small_cry_v6
+  architecture: mobilenetv3_small
+  input_shape: [128, 256, 3]
+  pretrained: imagenet
+  freeze_base_epochs: 4
+
+training:
+  epochs: 50
+  batch_size: 16
+  learning_rate: 0.0003
+  fine_tune_learning_rate: 0.00004
+  validation_split_from_manifest: true
+  early_stopping_patience: 10
+  random_seed: 42
+  loss: focal
+  focal_gamma: 2.0
+  augment: true
+  augmentation_params:
+    time_shift_max: 15
+    noise_std: 0.015
+    gain_jitter: 0.1
+    freq_mask_max: 20
+    time_mask_max: 30
+    num_freq_masks: 2
+    num_time_masks: 2
+  train_sources:
+    - donate-a-cry
+  oversample_minority: true
+  oversample_min_per_class: 100
+  class_weight_multipliers:
+    discomfort: 2.5
+    fussiness: 5.0
+
+features:
+  sample_rate_hz: 16000
+  n_mels: 128
+  n_fft: 400
+  hop_length: 160
+  time_frames: 256
+  feature_schema_version: logmel-v1
+
+export:
+  quantize: int8
+  representative_samples: 100
+
+paths:
+  manifest: data/manifests/v1_manifest.csv
+  processed_dir: data/processed
+  checkpoint_dir: models/checkpoints
+  export_dir: models/export
