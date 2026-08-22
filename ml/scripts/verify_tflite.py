@@ -1,8 +1,16 @@
 """Score the exported TFLite file on the test split.
 
-int8 quantisation happens after evaluation, so the .tflite that ships in the app
-is never the artefact that produced evaluation_report.json. This re-scores the
+Quantisation happens after evaluation, so the .tflite that ships in the app is
+never the artefact that produced evaluation_report.json. This re-scores the
 actual shipped file and fails loudly if quantisation cost too much accuracy.
+
+The comparison is only meaningful when both numbers describe the same split.
+evaluation_report.json is written by a separate run and the manifest is rebuilt
+independently, so a stale report silently turns into a fabricated quantisation
+delta: v9 was reported as losing 0.295 macro F1 to quantisation when the export
+was in fact lossless to three decimal places, and the entire gap came from a
+report computed on an older, far more balanced test split. The split is checked
+before the delta is trusted.
 """
 
 from __future__ import annotations
@@ -40,6 +48,15 @@ def run(config_path: Path, tflite_path: Path | None) -> int:
 
     rows = rows_for_split(load_manifest(ML_ROOT / config["paths"]["manifest"]), "test")
     x_test, y_test = build_xy(rows)
+
+    reported_samples = int(evaluation.get("testSamples", -1))
+    if reported_samples != len(rows):
+        raise SystemExit(
+            f"evaluation_report.json describes {reported_samples} test clips but the "
+            f"manifest now has {len(rows)}. Re-run training/evaluate.py --config "
+            f"{config_path.name} before verifying: comparing against a stale report "
+            "reports the change of split as a quantisation loss."
+        )
 
     # The default XNNPACK delegate refuses to prepare this int8 graph on desktop,
     # so score the plain reference kernels instead.
@@ -131,6 +148,15 @@ def run(config_path: Path, tflite_path: Path | None) -> int:
     if drop > 0.10:
         print(f"\nFAIL: quantisation cost {drop:.3f} macro F1.", file=sys.stderr)
         return 1
+
+    # Passing this check means the export is faithful to the checkpoint. It says
+    # nothing about whether the checkpoint is any good: on a 63-clip split with
+    # 6 and 5 clips in the minority classes, macro F1 is dominated by noise.
+    # training/cross_validate.py is the number to quote.
+    print(
+        "\nExport is faithful to the checkpoint. For model quality see "
+        "training/cross_validate.py, not this split."
+    )
     return 0
 
 

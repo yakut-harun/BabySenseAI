@@ -11,8 +11,8 @@
     3
   ],
   "abstentionThreshold": 0.35333333333333333,
-  "temperature": 0.5696970788799327,
-  "deploymentStatus": "poc-only",
+  "temperature": 0.8554407249612127,
+  "deploymentStatus": "poc-research",
   "featureSchemaVersion": "logmel-v2-active-window",
   "preprocessingVersion": "preprocess-v1",
   "sampleRateHz": 16000,

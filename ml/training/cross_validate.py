@@ -78,6 +78,7 @@ def bootstrap_ci(
     y_pred: np.ndarray,
     groups: np.ndarray,
     *,
+    class_count: int = len(ALLOWED_LABELS),
     iterations: int = 2000,
     seed: int = 42,
 ) -> tuple[float, float]:
@@ -101,7 +102,7 @@ def bootstrap_ci(
                 y_true[index],
                 y_pred[index],
                 average="macro",
-                labels=list(range(len(ALLOWED_LABELS))),
+                labels=list(range(class_count)),
                 zero_division=0,
             )
         )
@@ -184,7 +185,15 @@ def main() -> int:
         labels=list(range(len(label_names))),
         zero_division=0,
     )
-    low, high = bootstrap_ci(y[scored], out_of_fold[scored], groups[scored], seed=args.seed)
+    low, high = bootstrap_ci(
+        y[scored],
+        out_of_fold[scored],
+        groups[scored],
+        # Averaging over three labels in binary mode would count a class that
+        # cannot occur as a zero and drag every resample down by a third.
+        class_count=len(label_names),
+        seed=args.seed,
+    )
     accuracy = float(np.mean(y[scored] == out_of_fold[scored]))
     majority = float(np.mean(y[scored] == np.bincount(y[scored]).argmax()))
 
