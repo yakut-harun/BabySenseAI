@@ -28,7 +28,14 @@ def load_payloads() -> list[dict]:
 def test_the_fixture_covers_every_label_the_device_can_produce() -> None:
     labels = {payload["label"] for payload in load_payloads()}
 
-    assert labels == {"hunger", "discomfort", "fussiness", "uncertain", "not_cry"}
+    assert labels == {
+        "hunger",
+        "discomfort",
+        "fussiness",
+        "uncertain",
+        "not_cry",
+        "cry_detected",
+    }
 
 
 @pytest.mark.parametrize("payload", load_payloads(), ids=lambda p: p["label"])

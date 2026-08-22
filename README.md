@@ -1,8 +1,10 @@
 # BabySense AI
 
-Privacy-first Flutter MVP for Turkish-speaking caregivers. The product boundary
-is intentional: it offers non-diagnostic, local, probabilistic suggestions and
-always prioritises red-flag escalation.
+Privacy-first Flutter MVP for Turkish-speaking caregivers. The app answers one
+question — *is that an infant crying?* — entirely on the device, and refuses to
+answer the one it cannot: *why?* The product boundary is intentional and
+evidence-led; see `docs/MODEL_CARD.md` for why the care-need classifier is
+switched off.
 
 ## What is implemented
 
@@ -11,11 +13,12 @@ always prioritises red-flag escalation.
 - Real microphone capture (16 kHz mono PCM) with an 8–12 second quality gate.
 - On-device log-Mel extraction that matches the training pipeline (correlation
   1.0000 against librosa, see `ml/scripts/check_dart_parity.py`).
-- On-device TFLite inference with temperature scaling and abstention
-  (`mobilenetv3_small_cry_v9`, gate status `poc-only`), preceded by two
-  independent open-set gates: a pitch-based `CryAcousticGate` that needs no
-  model and the learned `cry_gate_v1` (test cry recall 0.967, non-cry
-  rejection 1.00).
+- On-device cry detection: a pitch-based `CryAcousticGate` that needs no model,
+  followed by the learned `cry_gate_v1` (accuracy 0.975, cry recall 0.967,
+  non-cry rejection 1.00). This is the app's answer.
+- The care-need classifier (`mobilenetv3_small_cry_v9`) is present but disabled.
+  It performs at the majority-class baseline on this corpus, so the app stops at
+  cry detection rather than naming a need.
 - Everything derived from a recording — analysis history, feedback, the sync
   queue — encrypted in `FlutterSecureStorage` alongside the user and baby
   profile, with a bounded retention window (7/30/90 days, default 30) and a
@@ -28,35 +31,37 @@ always prioritises red-flag escalation.
 
 ## Model performance
 
-Measured on the baby-disjoint test split of 63 clips with
-`python scripts/verify_tflite.py --config configs/baseline_v9.yaml`.
-Coverage is the share of clips the model answers instead of abstaining.
+Full detail and reproduction steps: `docs/MODEL_CARD.md`.
 
-| Artefact | Coverage | Accuracy | Macro F1 |
+**Cry detection — shipped.** `cry_gate_v1` on its held-out split: accuracy
+0.975, cry recall 0.967 (146/151), non-cry rejection 1.00 (49/49).
+
+**Care-need classification — disabled.** 5-fold cross-validation grouped by
+baby over 398 clips:
+
+| Model | Macro F1 | 95% CI | Accuracy |
 |---|---|---|---|
-| Keras checkpoint (v9) | 100% | - | 0.767 |
-| Shipped int8 TFLite (v9) | 100% | 81.0% | 0.471 |
+| YAMNet + linear head | 0.325 | 0.290 – 0.379 | 78.4% |
+| MobileNetV3-Small (shipped architecture) | 0.309 | — | 86.2% |
+| **Always predict `hunger`** | **~0.317** | — | **90.7%** |
 
-**The shipped model fails the repository's own quantisation gate.** int8
-conversion costs 0.295 macro F1 against a 0.10 budget, so
-`scripts/verify_tflite.py` exits non-zero on the artefact that is in
-`assets/models/`. Treat every number above as a research POC and nothing else.
-Fixing it means quantisation-aware training or a float16 export, not more
-tuning of the current split.
+Both are at or below the majority-class baseline: `fussiness` is never
+predicted and `discomfort` is never correct. Abstention does not rescue it —
+macro F1 is flat from 100% coverage down to 31%. The cause is the corpus, not
+the model: of the 398 clips with verifiable infant identity, 361 are hunger,
+leaving 26 discomfort and 11 fussiness clips that can ever be scored.
 
-Per-class F1 on the shipped model: hunger 0.90, discomfort 0.18,
-fussiness 0.33. Accuracy looks respectable only because 52 of the 63 test
-clips are `hunger`; the minority classes have 6 and 5 clips, which is far too
-few for the macro figure to mean much either way.
-
-These numbers come from parent-reported labels across a corpus dominated by
-one class. That is not enough data for any release-grade claim.
+The single-split number reported by `scripts/verify_tflite.py` (macro F1 0.471
+on 63 clips) answers a different question — whether the export is faithful to
+the checkpoint, which it is, to three decimal places. It is not a quality
+figure and should not be quoted as one.
 
 ## What is not yet implemented
 
-- Release-grade model quality. Reaching ~80% macro F1 needs substantially more
-  `discomfort` and `fussiness` data, not further tuning of the current split.
-- A shipped export that passes its own quantisation gate (see above).
+- Care-need classification of any kind. It needs hundreds more `discomfort` and
+  `fussiness` clips *with recorded infant identity*, not further tuning: the
+  minority clips this corpus does have mostly sit in an unknown-identity pool
+  that can train but can never be evaluated.
 - Multi-window inference. The device code is written and tested, but scoring
   several windows measurably *lowers* macro F1 with the current model, so
   `windowCount` stays at 1. `ml/README.md` has the numbers and the reason.

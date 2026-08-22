@@ -115,6 +115,16 @@ No modelling choice fixes a 26- and 11-clip evaluation set. What would:
 - Labels with better provenance than parent report for a task where the parent
   is guessing too.
 
+## What this means for the app
+
+The app ships as a cry detector. `CaptureAudioAnalysisService` stops after the
+gates and returns `CryNeed.cryDetected` with the ordinary causes listed for the
+caregiver to work through, rather than picking one. The classifier stays in the
+tree behind `needClassificationEnabled`, off by default, so it can be switched
+back on the day a corpus supports it.
+
+`docs/SAFETY_AND_CLAIMS.md` withdraws the three care-need labels accordingly.
+
 ## Intended use and limits
 
 - Non-diagnostic. Never a substitute for clinical judgement.

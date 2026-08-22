@@ -23,8 +23,10 @@ Do not release a public build until every item below has evidence attached.
 
 - [ ] Dataset provenance, licence, and consent manifest pass `ml/validate_manifest.py`.
 - [ ] Test split is baby-disjoint from training and validation.
-- [ ] Class-wise precision/recall/F1, calibration, abstention, device, age, and
-  noise breakdowns are recorded in a model card.
+- [x] Class-wise precision/recall/F1, calibration and abstention are recorded in
+  a model card: `docs/MODEL_CARD.md`. Device, age and noise breakdowns are still
+  missing, and the card's verdict is that the care-need classifier does not
+  clear this gate and has been disabled.
 - [ ] p95 inference latency and battery impact are tested on the target-device matrix.
 
 ## Pilot operations

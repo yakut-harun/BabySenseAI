@@ -420,9 +420,9 @@ class PredictionScreen extends ConsumerWidget {
         return Scaffold(appBar: AppBar(title: const Text('Analiz sonucu')), body: ListView(padding: const EdgeInsets.all(20), children: [
           if (analysis.isDemo) const DemoBadge() else const LocalCaptureBadge(),
           const SizedBox(height: 22),
-          Text('En olası ihtiyaç', style: Theme.of(context).textTheme.titleMedium),
+          Text(analysis.resultHeading, style: Theme.of(context).textTheme.titleMedium),
           Text(analysis.label, style: Theme.of(context).textTheme.headlineLarge),
-          if (analysis.hasNeedPrediction)
+          if (analysis.hasReportableScore)
             Text('${analysis.confidenceLabel} · ${(analysis.probability * 100).round()}% olasılık'),
           if (analysis.modelVersion != null) ...[
             const SizedBox(height: 8),
@@ -431,7 +431,13 @@ class PredictionScreen extends ConsumerWidget {
           const SizedBox(height: 24), Text('Deneyebileceğiniz adımlar', style: Theme.of(context).textTheme.titleLarge),
           ...analysis.advice.map((text) => ListTile(leading: const Icon(Icons.check_circle_outline), title: Text(text))),
           const SizedBox(height: 12), const SafetyNotice(),
-          const SizedBox(height: 16), Text('Bu öneri yardımcı oldu mu?', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 16),
+          Text(
+            analysis.isCryDetection
+                ? 'Bu sonuç doğru muydu?'
+                : 'Bu öneri yardımcı oldu mu?',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           if (existingFeedback != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -490,7 +496,11 @@ class HistoryScreen extends ConsumerWidget {
           ...records.map((record) => Card(child: ListTile(
             leading: const Icon(Icons.graphic_eq),
             title: Text(record.analysis.label),
-            subtitle: Text('${record.analysis.confidenceLabel} · ${(record.analysis.probability * 100).round()}%'),
+            subtitle: Text(
+              record.analysis.hasReportableScore
+                  ? '${record.analysis.confidenceLabel} · ${(record.analysis.probability * 100).round()}%'
+                  : record.analysis.confidenceLabel,
+            ),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push('/prediction/${record.id}'),
           ))),

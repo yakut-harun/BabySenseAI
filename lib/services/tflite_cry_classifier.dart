@@ -190,10 +190,13 @@ final class TfliteCryClassifier {
       CryNeed.uncertain => const [
         'Model bu kayıt için yeterince emin değil.',
       ],
-      // Decided by the cry gate before this classifier runs; it never labels a
-      // clip as not-a-cry itself.
+      // Both decided by the cry gate before this classifier runs; it never
+      // labels a clip as not-a-cry, nor as a cry with no need attached.
       CryNeed.notCry => const [
         'Bu kayıt bebek ağlaması gibi gelmedi.',
+      ],
+      CryNeed.cryDetected => const [
+        'Bebek ağlaması algılandı.',
       ],
     };
   }

@@ -10,16 +10,21 @@ import 'log_mel_feature_extractor.dart';
 import 'tflite_cry_classifier.dart';
 import 'tflite_cry_gate.dart';
 
-/// Records a real clip, decides whether it is an infant cry, and only then
-/// predicts a care need.
+/// Records a real clip and decides whether it is an infant cry.
 ///
-/// The order matters. [TfliteCryClassifier] is a closed-set softmax over three
-/// cry types: its probabilities sum to one for *any* audio, so on its own it
-/// answers "hunger" to an adult talking and has no vocabulary for "that was not
-/// a baby". Two independent gates run in front of it, and they are independent
-/// on purpose — the learned gate's only non-cry training data is environmental
+/// Two independent gates make that decision, and they are independent on
+/// purpose — the learned gate's only non-cry training data is environmental
 /// sound with no speech in it, while [CryAcousticGate] measures pitch and is
-/// precisely what catches a human voice.
+/// precisely what catches a human voice. Together they are the part of this
+/// product the data actually supports: 0.975 accuracy, 0.967 cry recall, 1.00
+/// non-cry rejection.
+///
+/// It stops there. [TfliteCryClassifier] can still name a care need and is
+/// wired in behind [needClassificationEnabled], but grouped cross-validation
+/// puts it at macro F1 0.325 against a 0.907 majority-class baseline: it never
+/// predicts fussiness and never gets discomfort right, and no abstention
+/// threshold changes that (docs/MODEL_CARD.md). Telling a parent "hunger, 82%"
+/// on that evidence is the one thing this pipeline must not do.
 final class CaptureAudioAnalysisService implements AudioAnalysisService {
   CaptureAudioAnalysisService({
     required AudioCapturePort capture,
@@ -30,6 +35,7 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
     TfliteCryGate? cryGate,
     this.recordingDurationSeconds = 10,
     this.windowCount = 1,
+    this.needClassificationEnabled = false,
   })  : _capture = capture,
         _qualityGate = qualityGate,
         _acousticGate = acousticGate,
@@ -59,12 +65,19 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
   /// after which raising this number is the whole change on the device side.
   final int windowCount;
 
+  /// Whether to name a care need once a cry has been detected.
+  ///
+  /// Off by default and deliberately not a user-facing setting: it exists so
+  /// the classifier can be re-enabled the day a corpus supports it, and so the
+  /// tests that cover that path still have something to drive.
+  final bool needClassificationEnabled;
+
   void Function(double progress)? onRecordingProgress;
 
-  bool get isModelReady =>
-      _featureExtractor != null && _classifier != null;
+  /// Whether the app can answer at all, i.e. whether the cry gate loaded.
+  bool get isModelReady => _featureExtractor != null && _cryGate != null;
 
-  String? get modelVersion => _classifier?.modelVersion;
+  String? get modelVersion => _cryGate?.modelVersion ?? _classifier?.modelVersion;
 
   @override
   Future<CryAnalysis> analyse() async {
@@ -103,30 +116,18 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
         return _notCry(advice: acoustic.advice);
       }
 
-      final classifier = _classifier;
       final featureExtractor = _featureExtractor;
-      if (classifier != null && featureExtractor != null) {
+      final cryGate = _cryGate;
+      if (featureExtractor != null && cryGate != null) {
         try {
           final windows = await featureExtractor.pcmToModelWindowsAsync(
             clip.pcmSamples,
             maxWindows: windowCount,
           );
-          // Window 0 is the most energetic one, i.e. the single window that
-          // used to be the whole decision.
+          // Window 0 is the most energetic one, i.e. the single window the
+          // gate's threshold was calibrated against.
           final primary = windows.first.toList();
 
-          final cryGate = _cryGate;
-          if (cryGate == null) {
-            // Without the learned gate there is no way to tell which windows
-            // hold the cry and which hold room noise, and averaging silence
-            // into the vote would be worse than not voting at all.
-            return classifier.classify(primary);
-          }
-
-          // The cry/not-cry decision stays on the primary window alone. Its
-          // threshold was calibrated against exactly this tensor, so letting
-          // any of five windows clear it would quietly make the gate more
-          // permissive than the number it was measured at.
           final probability = cryGate.cryProbability(primary);
           if (!cryGate.isCry(probability)) {
             return _notCry(
@@ -136,6 +137,11 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
                 'Ortam sesi baskın olabilir; telefonu bebeğe yaklaştırıp tekrar deneyin.',
               ],
             );
+          }
+
+          final classifier = _classifier;
+          if (!needClassificationEnabled || classifier == null) {
+            return _cryDetected(probability);
           }
 
           // The remaining windows only refine which need it is, and only when
@@ -168,7 +174,7 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
       return _uncertain(
         advice: const [
           'Kayıt kalitesi analiz için yeterli görünüyor.',
-          'Sınıflandırma modeli henüz cihaza yüklenmedi; bir sonraki sürümde tahmin üretilecek.',
+          'Ağlama tespit modeli cihaza yüklenemedi; uygulamayı yeniden başlatmayı deneyin.',
           'Ağlama sürerse veya endişe duyarsanız sağlık uzmanına başvurun.',
         ],
       );
@@ -189,6 +195,36 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
         modelVersion: _classifier?.modelVersion,
         featureSchemaVersion: _classifier?.featureSchemaVersion,
       );
+
+  /// Accepted as an infant cry, with no claim about why.
+  ///
+  /// The advice lists the ordinary causes rather than picking one. That is not
+  /// a hedge: the classifier that used to pick one performs at the
+  /// majority-class baseline, so a list a parent can work through is strictly
+  /// more useful than a guess dressed as a percentage.
+  CryAnalysis _cryDetected(double probability) => CryAnalysis(
+        need: CryNeed.cryDetected,
+        confidence: _confidenceFor(probability),
+        probability: probability,
+        advice: const [
+          'Bebeğinizin ağladığı algılandı.',
+          'Bu sürüm ağlamanın nedenini belirlemez. Sırayla kontrol edin: '
+              'açlık, bez, uyku ihtiyacı, gaz, fazla sıcak veya soğuk.',
+          'Sakinleştirmek için ten tene temas, sallama veya beyaz gürültü '
+              'deneyebilirsiniz.',
+          'Ağlama sürerse veya endişe duyarsanız sağlık uzmanına başvurun.',
+        ],
+        createdAt: DateTime.now(),
+        isDemo: false,
+        modelVersion: _cryGate?.modelVersion,
+        featureSchemaVersion: _classifier?.featureSchemaVersion,
+      );
+
+  Confidence _confidenceFor(double probability) {
+    if (probability >= 0.85) return Confidence.high;
+    if (probability >= 0.70) return Confidence.medium;
+    return Confidence.low;
+  }
 
   /// Rejected as not an infant cry.
   ///

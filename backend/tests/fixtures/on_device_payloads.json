@@ -47,6 +47,16 @@
     ]
   },
   {
+    "model_version": "cry_gate_v1",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "cry_detected",
+    "confidence": 0.93,
+    "abstention_reason": "need_classification_disabled",
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
     "model_version": "none",
     "feature_schema_version": "unknown",
     "label": "uncertain",

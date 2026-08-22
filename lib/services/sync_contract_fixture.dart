@@ -69,6 +69,15 @@ List<Map<String, dynamic>> onDeviceResultContractSamples() {
         probability: 0.04,
       ),
     ),
+    // What the app sends today: a cry was detected and no need was claimed.
+    onDeviceResultPayload(
+      sample(
+        need: CryNeed.cryDetected,
+        confidence: Confidence.high,
+        probability: 0.93,
+        modelVersion: 'cry_gate_v1',
+      ),
+    ),
     // No classifier loaded: the app still records an abstention, and it must
     // not name a model that never ran.
     onDeviceResultPayload(

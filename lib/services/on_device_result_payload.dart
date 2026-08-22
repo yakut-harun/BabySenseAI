@@ -17,6 +17,10 @@ Map<String, dynamic> onDeviceResultPayload(CryAnalysis analysis) {
     // upstream as not being an infant cry, and reporting it as low
     // confidence would poison the calibration telemetry.
     CryNeed.notCry => 'not_a_cry',
+    // A cry was detected and no need was claimed, because the need classifier
+    // is disabled by default. Recording that as a prediction would attribute a
+    // care need to a model that never ran (docs/MODEL_CARD.md).
+    CryNeed.cryDetected => 'need_classification_disabled',
     _ => null,
   };
 

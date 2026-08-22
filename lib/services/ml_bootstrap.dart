@@ -13,6 +13,9 @@ typedef MlBootstrapResult = ({
 });
 
 /// Loads the feature extractor and TFLite models off the critical startup path.
+///
+/// [MlBootstrapResult.loadError] describes only failures a parent would notice:
+/// the feature extractor and the cry gate. The need classifier is optional.
 Future<MlBootstrapResult> loadMlComponents() async {
   LogMelFeatureExtractor? featureExtractor;
   TfliteCryClassifier? classifier;
@@ -28,28 +31,27 @@ Future<MlBootstrapResult> loadMlComponents() async {
   }
 
   try {
-    classifier = await TfliteCryClassifier.tryLoad();
-    if (classifier == null && loadError == null) {
-      loadError =
-          'TFLite sınıflandırıcı bulunamadı veya deployment durumu uygun değil.';
+    cryGate = await TfliteCryGate.tryLoad();
+    if (cryGate == null && loadError == null) {
+      loadError = 'Ağlama tespit modeli bulunamadı veya yüklenemedi.';
     }
   } catch (error, stackTrace) {
-    loadError = 'Model yüklenemedi: $error';
+    loadError = 'Ağlama tespit modeli yüklenemedi: $error';
     debugPrint(loadError);
     debugPrintStack(stackTrace: stackTrace);
   }
 
   try {
-    cryGate = await TfliteCryGate.tryLoad();
+    classifier = await TfliteCryClassifier.tryLoad();
   } catch (error, stackTrace) {
-    debugPrint('Cry gate could not be loaded: $error');
+    debugPrint('Need classifier could not be loaded: $error');
     debugPrintStack(stackTrace: stackTrace);
   }
-  if (cryGate == null) {
-    // Not fatal, and deliberately not folded into loadError: the pitch-based
-    // CryAcousticGate still rejects non-infant audio without any model, so the
-    // app degrades to a weaker gate rather than to none.
-    debugPrint('Cry gate unavailable; falling back to the acoustic gate alone.');
+  if (classifier == null) {
+    // Deliberately not folded into loadError. The care-need classifier is
+    // disabled by default (docs/MODEL_CARD.md), so its absence changes nothing
+    // a parent sees and must not be reported as a failure.
+    debugPrint('Need classifier unavailable; it is disabled by default anyway.');
   }
 
   return (

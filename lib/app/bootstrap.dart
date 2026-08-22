@@ -46,7 +46,7 @@ class _BootstrapAppState extends State<BootstrapApp> {
         featureExtractorReady: result.featureExtractor != null,
         classifierReady: result.classifier != null,
         cryGateReady: result.cryGate != null,
-        modelVersion: result.classifier?.modelVersion,
+        modelVersion: result.cryGate?.modelVersion,
         loadError: result.loadError,
       );
     });

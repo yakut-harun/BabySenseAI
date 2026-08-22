@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # Labels that assert a care need, and labels that decline to.
 PREDICTED_NEEDS = ("hunger", "discomfort", "fussiness")
-NON_COMMITTAL_LABELS = ("uncertain", "not_cry")
+NON_COMMITTAL_LABELS = ("uncertain", "not_cry", "cry_detected")
 
 
 class ApiModel(BaseModel):
@@ -16,16 +16,20 @@ class ApiModel(BaseModel):
 class ObservationResultRequest(ApiModel):
     """Calibrated metadata from an on-device inference. Never raw audio.
 
-    `not_cry` is a first-class label, not a flavour of `uncertain`. The device
-    runs an open-set gate in front of the three-class classifier, and "this
-    recording is not an infant cry" is a confident answer. Folding it into
-    `uncertain` would record an abstention the need classifier never made and
-    quietly poison the calibration telemetry built on this table.
+    Three labels decline to name a care need, and they decline for different
+    reasons that the telemetry has to keep apart. `not_cry` means the open-set
+    gate confidently rejected the clip. `cry_detected` means the gate accepted
+    it and no need was claimed, because the need classifier is disabled by
+    default (docs/MODEL_CARD.md). `uncertain` means a model ran and abstained.
+    Collapsing any of them into `uncertain` records an abstention that never
+    happened and poisons the calibration figures built on this table.
     """
 
     model_version: str = Field(min_length=1, max_length=80)
     feature_schema_version: str = Field(min_length=1, max_length=80)
-    label: Literal["hunger", "discomfort", "fussiness", "uncertain", "not_cry"]
+    label: Literal[
+        "hunger", "discomfort", "fussiness", "uncertain", "not_cry", "cry_detected"
+    ]
     confidence: float = Field(ge=0, le=1)
     abstention_reason: str | None = Field(default=None, max_length=120)
     evidence_codes: list[str] = Field(default_factory=list, max_length=10)

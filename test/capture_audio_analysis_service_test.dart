@@ -133,8 +133,9 @@ void main() {
       expect(result.hasNeedPrediction, isFalse);
     });
 
-    test('accepts an infant-pitched clip and stays honest without a model',
-        () async {
+    test('says so plainly when the cry model could not be loaded', () async {
+      // Without the gate the app cannot answer its one question, so it must
+      // not fall through to something that looks like a result.
       final service = CaptureAudioAnalysisService(
         capture: FakeAudioCaptureService(
           clip: CapturedAudioClip(pcmSamples: syntheticActiveClip()),
@@ -145,7 +146,43 @@ void main() {
 
       expect(result.isDemo, isFalse);
       expect(result.need, CryNeed.uncertain);
+      expect(result.hasNeedPrediction, isFalse);
       expect(result.advice.first, contains('Kayıt kalitesi'));
+    });
+
+    test('never names a care need, whatever the clip', () async {
+      // The product claim this pipeline is built around: the need classifier
+      // is at the majority-class baseline on this corpus, so no path through
+      // analyse() may return hunger, discomfort or fussiness while
+      // needClassificationEnabled is off. See docs/MODEL_CARD.md.
+      for (final pcm in [
+        syntheticActiveClip(),
+        syntheticAdultSpeechClip(),
+        Int16List(AudioSignalMetrics.sampleRateHz * 10),
+      ]) {
+        final result = await CaptureAudioAnalysisService(
+          capture: FakeAudioCaptureService(
+            clip: CapturedAudioClip(pcmSamples: pcm),
+          ),
+        ).analyse();
+
+        expect(
+          result.hasNeedPrediction,
+          isFalse,
+          reason: 'analyse() returned ${result.need.name}',
+        );
+      }
+    });
+
+    test('need classification stays off by default', () {
+      expect(
+        CaptureAudioAnalysisService(
+          capture: FakeAudioCaptureService(
+            clip: CapturedAudioClip(pcmSamples: syntheticActiveClip()),
+          ),
+        ).needClassificationEnabled,
+        isFalse,
+      );
     });
   });
 }
