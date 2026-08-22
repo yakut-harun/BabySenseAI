@@ -79,17 +79,34 @@ class UserSettings {
   const UserSettings({
     this.notificationsEnabled = true,
     this.researchConsent = false,
+    this.historyRetentionDays = defaultHistoryRetentionDays,
   });
+
+  /// Retention choices offered in settings, in days.
+  ///
+  /// There is deliberately no "keep forever" option. KVKK requires a stated,
+  /// bounded retention period, and an unbounded local history is the one
+  /// setting a parent can never undo after the fact.
+  static const List<int> retentionChoices = [7, 30, 90];
+  static const int defaultHistoryRetentionDays = 30;
+
   final bool notificationsEnabled;
   final bool researchConsent;
+
+  /// Analyses older than this are deleted from local history automatically.
+  final int historyRetentionDays;
+
+  Duration get historyRetention => Duration(days: historyRetentionDays);
 
   UserSettings copyWith({
     bool? notificationsEnabled,
     bool? researchConsent,
+    int? historyRetentionDays,
   }) =>
       UserSettings(
         notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
         researchConsent: researchConsent ?? this.researchConsent,
+        historyRetentionDays: historyRetentionDays ?? this.historyRetentionDays,
       );
 }
 

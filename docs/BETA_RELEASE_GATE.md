@@ -14,7 +14,9 @@ Do not release a public build until every item below has evidence attached.
 - [ ] Microphone permission rationale and KVKK notice approved.
 - [ ] Audio is verified by network inspection to stay on-device unless a separate
   explicit consent is provided.
-- [ ] Local history is encrypted, user-deletable, and covered by a retention policy.
+- [x] Local history is encrypted, user-deletable, and covered by a retention policy.
+  Evidence: `LocalAppStore` (secure storage + migration), `test/local_store_privacy_test.dart`,
+  `docs/PRIVACY_AND_KVKK.md`. Still needs counsel review of the Turkish wording.
 - [ ] Consent withdrawal is independent from basic app operation.
 
 ## Model evidence

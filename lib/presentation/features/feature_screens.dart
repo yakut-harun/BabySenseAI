@@ -595,13 +595,88 @@ class SettingsScreen extends ConsumerWidget {
           },
         ),
         const Divider(),
-        ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('Gizlilik ve KVKK'), onTap: () => showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('Gizlilik'), content: Text('Ham ses bu demo uygulamada saklanmaz veya gönderilmez.')))),
+        ListTile(
+          leading: const Icon(Icons.auto_delete_outlined),
+          title: const Text('Geçmiş saklama süresi'),
+          subtitle: const Text('Bu süreden eski analizler cihazdan otomatik silinir.'),
+          trailing: DropdownButton<int>(
+            value: value.historyRetentionDays,
+            onChanged: (next) async {
+              if (next == null) return;
+              await ref.read(settingsRepositoryProvider).save(value.copyWith(historyRetentionDays: next));
+              ref.invalidate(settingsProvider);
+              ref.invalidate(historyProvider);
+            },
+            items: [
+              for (final days in UserSettings.retentionChoices)
+                DropdownMenuItem(value: days, child: Text('$days gün')),
+            ],
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('Gizlilik ve KVKK'),
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (_) => AlertDialog(
+              title: const Text('Gizlilik'),
+              content: Text(
+                'Ham ses kaydı cihazdan çıkmaz ve analizden sonra saklanmaz.\n\n'
+                'Analiz geçmişi, geri bildirimleriniz ve bebek profili cihazın '
+                'donanım destekli şifreli deposunda tutulur.\n\n'
+                'Geçmiş ${value.historyRetentionDays} gün sonra otomatik silinir; '
+                'aşağıdaki "Tüm verilerimi sil" ile her şeyi anında kaldırabilirsiniz.',
+              ),
+              actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Kapat'))],
+            ),
+          ),
+        ),
+        ListTile(
+          leading: Icon(Icons.delete_forever_outlined, color: Theme.of(context).colorScheme.error),
+          title: Text('Tüm verilerimi sil', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          subtitle: const Text('Geçmiş, geri bildirim, profil ve ayarlar geri alınamaz biçimde silinir.'),
+          onTap: () => _confirmErase(context, ref),
+        ),
         ListTile(leading: const Icon(Icons.logout), title: const Text('Çıkış yap'), onTap: () async {
           await ref.read(authRepositoryProvider).signOut();
           if (context.mounted) context.go('/login');
         }),
       ]),
     );
+  }
+
+  /// Two-step on purpose: erasure is irreversible and unwinds onboarding too,
+  /// so a mis-tap on a phone held in one hand must not be enough to trigger it.
+  Future<void> _confirmErase(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Tüm verileriniz silinsin mi?'),
+        content: const Text(
+          'Analiz geçmişi, geri bildirimler, bebek profili, hesap bilgisi ve '
+          'ayarlar bu cihazdan kalıcı olarak silinir. Bu işlem geri alınamaz.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Vazgeç')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(dialogContext).colorScheme.error),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Kalıcı olarak sil'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await ref.read(privacyRepositoryProvider).eraseAllLocalData();
+    ref.invalidate(settingsProvider);
+    ref.invalidate(historyProvider);
+    ref.invalidate(babyProfileProvider);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Tüm yerel verileriniz silindi.')),
+    );
+    context.go('/onboarding');
   }
 }
 

@@ -75,6 +75,9 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
 final premiumRepositoryProvider = Provider<PremiumRepository>(
   (ref) => MockPremiumRepository(ref.watch(mockStoreProvider)),
 );
+final privacyRepositoryProvider = Provider<PrivacyRepository>(
+  (ref) => LocalPrivacyRepository(ref.watch(localStoreProvider)),
+);
 
 final launchDestinationProvider = FutureProvider<String>((ref) {
   return GetLaunchDestination(

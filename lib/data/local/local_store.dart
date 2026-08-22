@@ -1,15 +1,24 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/cry_analysis.dart';
 import '../../domain/entities/app_models.dart';
 
-/// Persists lightweight MVP state locally via SharedPreferences and SecureStorage.
+/// Persists lightweight MVP state locally.
 ///
-/// Onboarding and settings are kept in SharedPreferences, while AppUser and
-/// BabyProfile are kept in encrypted SecureStorage.
+/// Everything derived from a recording — analysis history, the parent's
+/// feedback on it and the pending sync queue — is personal data about a named
+/// baby, so it lives in [FlutterSecureStorage] (Keystore-backed
+/// EncryptedSharedPreferences on Android, Keychain on iOS) alongside the user
+/// and baby profile. Only non-personal app state (onboarding flag, settings)
+/// stays in plain SharedPreferences.
+///
+/// The encrypted blobs are read once in [open] and cached in memory, which is
+/// what keeps [analysisHistory] and friends synchronous for callers that were
+/// written against the old SharedPreferences-backed store.
 class LocalAppStore {
   LocalAppStore(this._prefs, this._secure);
 
@@ -24,6 +33,19 @@ class LocalAppStore {
   static const _syncQueueKey = 'sync_queue';
   static const _feedbackKey = 'analysis_feedback';
 
+  List<AnalysisRecord> _history = const [];
+  List<SyncRecord> _syncQueue = const [];
+  Map<String, bool> _feedback = const {};
+
+  /// True when secure storage could not be read at startup.
+  ///
+  /// The caches are empty in that case, so writing them back would erase a
+  /// history that is still on disk. Writes are skipped instead of destroying
+  /// data we simply failed to load.
+  bool _secureReadFailed = false;
+
+  bool get isSecureStorageAvailable => !_secureReadFailed;
+
   bool get onboardingComplete => _prefs.getBool(_onboardingKey) ?? false;
 
   Future<void> setOnboardingComplete(bool value) async {
@@ -37,7 +59,11 @@ class LocalAppStore {
   }
 
   Future<void> saveSettings(UserSettings settings) async {
+    final previous = this.settings;
     await _prefs.setString(_settingsKey, jsonEncode(settings.toJson()));
+    if (settings.historyRetentionDays < previous.historyRetentionDays) {
+      await enforceRetention();
+    }
   }
 
   Future<BabyProfile> getBabyProfile() async {
@@ -88,53 +114,181 @@ class LocalAppStore {
     await _secure.write(key: _userKey, value: jsonEncode(user.toJson()));
   }
 
-  List<AnalysisRecord> get analysisHistory {
-    final raw = _prefs.getStringList(_historyKey) ?? const [];
-    return raw
-        .map(
-          (entry) => AnalysisRecordJson.fromJson(
-            jsonDecode(entry) as Map<String, dynamic>,
-          ),
-        )
-        .toList(growable: false);
-  }
+  List<AnalysisRecord> get analysisHistory =>
+      List<AnalysisRecord>.unmodifiable(_history);
 
   Future<void> saveAnalysisHistory(List<AnalysisRecord> records) async {
-    await _prefs.setStringList(
+    _history = List<AnalysisRecord>.unmodifiable(records);
+    await _writeSecureList(
       _historyKey,
-      records.map((record) => jsonEncode(record.toJson())).toList(growable: false),
+      _history.map((record) => record.toJson()).toList(growable: false),
     );
   }
 
-  List<SyncRecord> get syncQueue {
-    final raw = _prefs.getStringList(_syncQueueKey) ?? const [];
-    return raw
-        .map((entry) => SyncRecord.fromJson(jsonDecode(entry) as Map<String, dynamic>))
-        .toList();
-  }
+  List<SyncRecord> get syncQueue => List<SyncRecord>.unmodifiable(_syncQueue);
 
   Future<void> saveSyncQueue(List<SyncRecord> records) async {
-    await _prefs.setStringList(
+    _syncQueue = List<SyncRecord>.unmodifiable(records);
+    await _writeSecureList(
       _syncQueueKey,
-      records.map((r) => jsonEncode(r.toJson())).toList(),
+      _syncQueue.map((record) => record.toJson()).toList(growable: false),
     );
   }
 
-  Map<String, bool> get analysisFeedback {
-    final raw = _prefs.getString(_feedbackKey);
-    if (raw == null) return const {};
-    final decoded = jsonDecode(raw) as Map<String, dynamic>;
-    return decoded.map((key, value) => MapEntry(key, value as bool));
-  }
+  Map<String, bool> get analysisFeedback => Map<String, bool>.unmodifiable(_feedback);
 
   Future<void> saveAnalysisFeedback(Map<String, bool> feedback) async {
-    await _prefs.setString(_feedbackKey, jsonEncode(feedback));
+    _feedback = Map<String, bool>.unmodifiable(feedback);
+    if (_secureReadFailed) return;
+    await _secure.write(key: _feedbackKey, value: jsonEncode(_feedback));
+  }
+
+  /// Drops history entries older than the configured retention window.
+  ///
+  /// Returns the number of records removed. Runs at startup and whenever the
+  /// retention setting changes, so a parent who shortens the window sees it
+  /// take effect immediately rather than at the next analysis.
+  Future<int> enforceRetention({DateTime? now}) async {
+    if (_history.isEmpty) return 0;
+    final cutoff = (now ?? DateTime.now()).subtract(settings.historyRetention);
+    final kept = <AnalysisRecord>[];
+    final expiredIds = <String>{};
+    for (final record in _history) {
+      if (record.analysis.createdAt.isAfter(cutoff)) {
+        kept.add(record);
+      } else {
+        expiredIds.add(record.id);
+      }
+    }
+    if (expiredIds.isEmpty) return 0;
+    final removed = expiredIds.length;
+
+    await saveAnalysisHistory(kept);
+    await saveAnalysisFeedback({
+      for (final entry in _feedback.entries)
+        if (!expiredIds.contains(entry.key)) entry.key: entry.value,
+    });
+    await saveSyncQueue(
+      _syncQueue
+          .where((record) => !expiredIds.contains(record.id))
+          .toList(growable: false),
+    );
+    return removed;
+  }
+
+  /// Erases every local trace of the parent and the baby.
+  ///
+  /// This is the KVKK erasure request, so it clears both stores rather than
+  /// only the encrypted one: leaving the onboarding flag and settings behind
+  /// would let the app resume as if nothing had been deleted.
+  Future<void> eraseAllData() async {
+    _history = const [];
+    _syncQueue = const [];
+    _feedback = const {};
+    await _secure.deleteAll();
+    await _prefs.clear();
+    // A failed read no longer risks anything once everything is gone.
+    _secureReadFailed = false;
+  }
+
+  Future<void> _writeSecureList(
+    String key,
+    List<Map<String, dynamic>> entries,
+  ) async {
+    if (_secureReadFailed) return;
+    await _secure.write(key: key, value: jsonEncode(entries));
+  }
+
+  Future<void> _restore() async {
+    try {
+      _history = _decodeList(
+        await _secure.read(key: _historyKey),
+        AnalysisRecordJson.fromJson,
+      );
+      _syncQueue = _decodeList(
+        await _secure.read(key: _syncQueueKey),
+        SyncRecord.fromJson,
+      );
+      final rawFeedback = await _secure.read(key: _feedbackKey);
+      _feedback = rawFeedback == null
+          ? const {}
+          : (jsonDecode(rawFeedback) as Map<String, dynamic>)
+              .map((key, value) => MapEntry(key, value as bool));
+    } catch (error, stackTrace) {
+      // Never fatal: the app must still start and record, it just cannot show
+      // or extend a history it could not decrypt.
+      _secureReadFailed = true;
+      _history = const [];
+      _syncQueue = const [];
+      _feedback = const {};
+      debugPrint('Secure storage unavailable, local history disabled: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return;
+    }
+
+    await _migrateLegacyPlaintext();
+  }
+
+  /// Moves history written by builds that kept it in SharedPreferences.
+  ///
+  /// The plaintext copy is removed even when the encrypted one already exists,
+  /// because the point of the migration is that it stops being readable.
+  Future<void> _migrateLegacyPlaintext() async {
+    final legacyHistory = _prefs.getStringList(_historyKey);
+    if (legacyHistory != null) {
+      if (_history.isEmpty) {
+        await saveAnalysisHistory(
+          legacyHistory
+              .map((entry) => AnalysisRecordJson.fromJson(
+                  jsonDecode(entry) as Map<String, dynamic>))
+              .toList(growable: false),
+        );
+      }
+      await _prefs.remove(_historyKey);
+    }
+
+    final legacyQueue = _prefs.getStringList(_syncQueueKey);
+    if (legacyQueue != null) {
+      if (_syncQueue.isEmpty) {
+        await saveSyncQueue(
+          legacyQueue
+              .map((entry) =>
+                  SyncRecord.fromJson(jsonDecode(entry) as Map<String, dynamic>))
+              .toList(growable: false),
+        );
+      }
+      await _prefs.remove(_syncQueueKey);
+    }
+
+    final legacyFeedback = _prefs.getString(_feedbackKey);
+    if (legacyFeedback != null) {
+      if (_feedback.isEmpty) {
+        await saveAnalysisFeedback(
+          (jsonDecode(legacyFeedback) as Map<String, dynamic>)
+              .map((key, value) => MapEntry(key, value as bool)),
+        );
+      }
+      await _prefs.remove(_feedbackKey);
+    }
+  }
+
+  static List<T> _decodeList<T>(
+    String? raw,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    if (raw == null) return const [];
+    return (jsonDecode(raw) as List<dynamic>)
+        .map((entry) => fromJson(entry as Map<String, dynamic>))
+        .toList(growable: false);
   }
 
   static Future<LocalAppStore> open() async {
     final prefs = await SharedPreferences.getInstance();
     const secure = FlutterSecureStorage();
-    return LocalAppStore(prefs, secure);
+    final store = LocalAppStore(prefs, secure);
+    await store._restore();
+    await store.enforceRetention();
+    return store;
   }
 }
 
@@ -225,10 +379,13 @@ extension UserSettingsJson on UserSettings {
   Map<String, dynamic> toJson() => {
         'notificationsEnabled': notificationsEnabled,
         'researchConsent': researchConsent,
+        'historyRetentionDays': historyRetentionDays,
       };
 
   static UserSettings fromJson(Map<String, dynamic> json) => UserSettings(
         notificationsEnabled: json['notificationsEnabled'] as bool? ?? true,
         researchConsent: json['researchConsent'] as bool? ?? false,
+        historyRetentionDays: json['historyRetentionDays'] as int? ??
+            UserSettings.defaultHistoryRetentionDays,
       );
 }

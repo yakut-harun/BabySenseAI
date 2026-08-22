@@ -47,6 +47,16 @@ abstract interface class SettingsRepository {
   Future<void> save(UserSettings settings);
 }
 
+/// KVKK data-subject operations over everything the app stored locally.
+abstract interface class PrivacyRepository {
+  /// Deletes every local trace of the parent and the baby, encrypted or not.
+  Future<void> eraseAllLocalData();
+
+  /// Applies the configured retention window and reports how many analyses
+  /// were deleted.
+  Future<int> enforceRetention();
+}
+
 abstract interface class PremiumRepository {
   Future<Subscription> get();
   Future<Subscription> activateMockPremium();

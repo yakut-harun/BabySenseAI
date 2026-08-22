@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,6 +12,9 @@ void main() {
   group('LocalAppStore', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
+      // History now lives in secure storage, so the store cannot round-trip
+      // without a mocked platform channel for it.
+      FlutterSecureStorage.setMockInitialValues({});
     });
 
     test('persists onboarding and analysis history', () async {

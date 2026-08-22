@@ -109,6 +109,17 @@ class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
   bool? feedbackFor(String id) => _store.analysisFeedback[id];
 }
 
+class LocalPrivacyRepository implements PrivacyRepository {
+  LocalPrivacyRepository(this._store);
+  final LocalAppStore _store;
+
+  @override
+  Future<void> eraseAllLocalData() => _store.eraseAllData();
+
+  @override
+  Future<int> enforceRetention() => _store.enforceRetention();
+}
+
 class LocalSettingsRepository implements SettingsRepository {
   LocalSettingsRepository(this._store);
   final LocalAppStore _store;
