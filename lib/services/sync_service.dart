@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import '../domain/cry_analysis.dart';
 import '../data/local/local_store.dart';
 import 'babysense_api_client.dart';
@@ -7,12 +10,12 @@ import 'babysense_api_client.dart';
 final class SyncService {
   SyncService({
     required LocalAppStore store,
-    required BabysenseApiClient apiClient,
+    required OnDeviceResultSubmitter apiClient,
   })  : _store = store,
         _apiClient = apiClient;
 
   final LocalAppStore _store;
-  final BabysenseApiClient _apiClient;
+  final OnDeviceResultSubmitter _apiClient;
   bool _isSyncing = false;
 
   /// Attempts to sync all pending records in the local queue.
@@ -22,26 +25,37 @@ final class SyncService {
     if (queue.isEmpty) return;
 
     _isSyncing = true;
-    final successfulIds = <String>{};
+    final resolvedIds = <String>{};
 
-    for (final record in queue) {
-      try {
-        await _apiClient.submitOnDeviceResult(
-          observationId: record.id,
-          analysis: record.analysis,
-        );
-        successfulIds.add(record.id);
-      } catch (_) {
-        // Stop processing on first network failure to preserve order and bandwidth.
-        break;
+    try {
+      for (final record in queue) {
+        try {
+          await _apiClient.submitOnDeviceResult(
+            observationId: record.id,
+            analysis: record.analysis,
+          );
+          resolvedIds.add(record.id);
+        } on PermanentSyncFailure catch (error) {
+          // Dropped, not retried. Resending a body the backend has already
+          // refused cannot succeed, and leaving it at the head of the queue
+          // blocks every result recorded after it — one malformed record
+          // would stop syncing for good.
+          debugPrint('Dropping unsyncable analysis ${record.id}: $error');
+          resolvedIds.add(record.id);
+        } catch (_) {
+          // Transient: stop here to preserve order and bandwidth, and keep
+          // this record for the next attempt.
+          break;
+        }
       }
+    } finally {
+      if (resolvedIds.isNotEmpty) {
+        final remaining =
+            queue.where((record) => !resolvedIds.contains(record.id)).toList();
+        await _store.saveSyncQueue(remaining);
+      }
+      _isSyncing = false;
     }
-
-    if (successfulIds.isNotEmpty) {
-      final remaining = queue.where((r) => !successfulIds.contains(r.id)).toList();
-      await _store.saveSyncQueue(remaining);
-    }
-    _isSyncing = false;
   }
 
   /// Adds a record to the sync queue and attempts an immediate sync.

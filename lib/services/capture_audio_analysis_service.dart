@@ -187,6 +187,7 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
         createdAt: DateTime.now(),
         isDemo: false,
         modelVersion: _classifier?.modelVersion,
+        featureSchemaVersion: _classifier?.featureSchemaVersion,
       );
 
   /// Rejected as not an infant cry.
@@ -209,5 +210,6 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
         createdAt: DateTime.now(),
         isDemo: false,
         modelVersion: _cryGate?.modelVersion ?? _classifier?.modelVersion,
+        featureSchemaVersion: _classifier?.featureSchemaVersion,
       );
 }

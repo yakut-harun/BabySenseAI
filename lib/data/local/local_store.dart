@@ -301,6 +301,8 @@ extension CryAnalysisJson on CryAnalysis {
         'createdAt': createdAt.toIso8601String(),
         'isDemo': isDemo,
         if (modelVersion != null) 'modelVersion': modelVersion,
+        if (featureSchemaVersion != null)
+          'featureSchemaVersion': featureSchemaVersion,
       };
 
   static CryAnalysis fromJson(Map<String, dynamic> json) => CryAnalysis(
@@ -311,6 +313,7 @@ extension CryAnalysisJson on CryAnalysis {
         createdAt: DateTime.parse(json['createdAt'] as String),
         isDemo: json['isDemo'] as bool? ?? false,
         modelVersion: json['modelVersion'] as String?,
+        featureSchemaVersion: json['featureSchemaVersion'] as String?,
       );
 }
 

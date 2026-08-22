@@ -15,6 +15,7 @@ class CryAnalysis {
     required this.createdAt,
     this.isDemo = false,
     this.modelVersion,
+    this.featureSchemaVersion,
   });
 
   final CryNeed need;
@@ -25,6 +26,13 @@ class CryAnalysis {
   final bool isDemo;
   final String? modelVersion;
 
+  /// Feature schema the tensor was built with, e.g. `logmel-v2-active-window`.
+  ///
+  /// Travels with the result rather than being a constant at the call site:
+  /// backend calibration telemetry is grouped by it, and a hard-coded value
+  /// silently keeps reporting the old schema after the extractor changes.
+  final String? featureSchemaVersion;
+
   /// Whether a care need was actually predicted.
   ///
   /// Callers must not infer this by comparing against a single enum value:
@@ -32,6 +40,15 @@ class CryAnalysis {
   /// the probability of a need the model never claimed.
   bool get hasNeedPrediction =>
       need != CryNeed.uncertain && need != CryNeed.notCry;
+
+  /// Wire name for the backend contract and ai_platform.prediction_label.
+  String get wireLabel => switch (need) {
+        CryNeed.hunger => 'hunger',
+        CryNeed.discomfort => 'discomfort',
+        CryNeed.fussiness => 'fussiness',
+        CryNeed.uncertain => 'uncertain',
+        CryNeed.notCry => 'not_cry',
+      };
 
   String get label => switch (need) {
         CryNeed.hunger => 'Açlık',

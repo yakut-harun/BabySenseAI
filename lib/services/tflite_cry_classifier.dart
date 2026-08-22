@@ -15,6 +15,7 @@ final class TfliteCryClassifier {
     required double abstentionThreshold,
     required double temperature,
     required this.modelVersion,
+    required this.featureSchemaVersion,
   })  : _interpreter = interpreter,
         _labels = labels,
         _abstentionThreshold = abstentionThreshold,
@@ -25,6 +26,7 @@ final class TfliteCryClassifier {
   final double _abstentionThreshold;
   final double _temperature;
   final String modelVersion;
+  final String featureSchemaVersion;
 
   static TfliteCryClassifier? _cached;
 
@@ -56,6 +58,8 @@ final class TfliteCryClassifier {
               (metadata['abstentionThreshold'] as num).toDouble(),
           temperature: (metadata['temperature'] as num).toDouble(),
           modelVersion: modelName,
+          featureSchemaVersion:
+              metadata['featureSchemaVersion'] as String? ?? 'unknown',
         );
         return _cached;
       } catch (_) {
@@ -100,6 +104,7 @@ final class TfliteCryClassifier {
         createdAt: DateTime.now(),
         isDemo: false,
         modelVersion: modelVersion,
+        featureSchemaVersion: featureSchemaVersion,
       );
     }
 
@@ -119,6 +124,7 @@ final class TfliteCryClassifier {
       createdAt: DateTime.now(),
       isDemo: false,
       modelVersion: modelVersion,
+      featureSchemaVersion: featureSchemaVersion,
     );
   }
 

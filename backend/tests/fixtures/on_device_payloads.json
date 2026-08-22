@@ -1,0 +1,59 @@
+[
+  {
+    "model_version": "mobilenetv3_small_cry_v9",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "hunger",
+    "confidence": 0.82,
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
+    "model_version": "mobilenetv3_small_cry_v9",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "discomfort",
+    "confidence": 0.61,
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
+    "model_version": "mobilenetv3_small_cry_v9",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "fussiness",
+    "confidence": 0.44,
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
+    "model_version": "mobilenetv3_small_cry_v9",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "uncertain",
+    "confidence": 0.31,
+    "abstention_reason": "low_confidence",
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
+    "model_version": "mobilenetv3_small_cry_v9",
+    "feature_schema_version": "logmel-v2-active-window",
+    "label": "not_cry",
+    "confidence": 0.04,
+    "abstention_reason": "not_a_cry",
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  },
+  {
+    "model_version": "none",
+    "feature_schema_version": "unknown",
+    "label": "uncertain",
+    "confidence": 0.0,
+    "abstention_reason": "low_confidence",
+    "evidence_codes": [
+      "on_device_inference"
+    ]
+  }
+]

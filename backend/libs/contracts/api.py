@@ -2,7 +2,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Labels that assert a care need, and labels that decline to.
+PREDICTED_NEEDS = ("hunger", "discomfort", "fussiness")
+NON_COMMITTAL_LABELS = ("uncertain", "not_cry")
 
 
 class ApiModel(BaseModel):
@@ -10,12 +14,23 @@ class ApiModel(BaseModel):
 
 
 class ObservationResultRequest(ApiModel):
+    """Calibrated metadata from an on-device inference. Never raw audio.
+
+    `not_cry` is a first-class label, not a flavour of `uncertain`. The device
+    runs an open-set gate in front of the three-class classifier, and "this
+    recording is not an infant cry" is a confident answer. Folding it into
+    `uncertain` would record an abstention the need classifier never made and
+    quietly poison the calibration telemetry built on this table.
+    """
+
     model_version: str = Field(min_length=1, max_length=80)
     feature_schema_version: str = Field(min_length=1, max_length=80)
-    label: Literal["hunger", "discomfort", "fussiness", "uncertain"]
+    label: Literal["hunger", "discomfort", "fussiness", "uncertain", "not_cry"]
     confidence: float = Field(ge=0, le=1)
     abstention_reason: str | None = Field(default=None, max_length=120)
     evidence_codes: list[str] = Field(default_factory=list, max_length=10)
+    baby_id: UUID | None = None
+    inference_latency_ms: int | None = Field(default=None, ge=0)
 
     @field_validator("evidence_codes")
     @classmethod
@@ -24,6 +39,18 @@ class ObservationResultRequest(ApiModel):
         if any(any(term in code.lower() for term in prohibited) for code in codes):
             raise ValueError("Raw media and feature references are not allowed")
         return codes
+
+    @model_validator(mode="after")
+    def abstention_reason_matches_label(self) -> "ObservationResultRequest":
+        # Mirrors the CHECK on ai_platform.predictions, so a malformed result is
+        # refused at the edge with a 422 the client can act on instead of
+        # failing as a 500 at insert time.
+        needs_reason = self.label in NON_COMMITTAL_LABELS
+        if needs_reason and not self.abstention_reason:
+            raise ValueError(f"{self.label} requires an abstention_reason")
+        if not needs_reason and self.abstention_reason:
+            raise ValueError("abstention_reason is only valid without a predicted need")
+        return self
 
 
 class CloudAnalysisJobRequest(ApiModel):

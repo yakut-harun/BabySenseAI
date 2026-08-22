@@ -5,9 +5,25 @@ import 'package:http/http.dart' as http;
 import '../core/config/app_config.dart';
 import '../domain/cry_analysis.dart';
 import 'backend_auth_service.dart';
+import 'on_device_result_payload.dart';
+
+export 'on_device_result_payload.dart'
+    show PermanentSyncFailure, TransientSyncFailure, onDeviceResultPayload;
+
+/// What [SyncService] needs from the backend, and nothing more.
+///
+/// The queue is the part worth testing in isolation — which failures it drops
+/// and which it keeps — and that should not require an HTTP client, a token
+/// and a running API to set up.
+abstract interface class OnDeviceResultSubmitter {
+  Future<void> submitOnDeviceResult({
+    required String observationId,
+    required CryAnalysis analysis,
+  });
+}
 
 /// Minimal API client for authenticated backend calls.
-final class BabysenseApiClient {
+final class BabysenseApiClient implements OnDeviceResultSubmitter {
   BabysenseApiClient({
     required BackendAuthService authService,
     http.Client? httpClient,
@@ -25,6 +41,7 @@ final class BabysenseApiClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  @override
   Future<void> submitOnDeviceResult({
     required String observationId,
     required CryAnalysis analysis,
@@ -39,26 +56,19 @@ final class BabysenseApiClient {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({
-        // A null version means no classifier produced this result, so naming a
-        // model here would attribute an abstention to a model that never ran.
-        'model_version': analysis.modelVersion ?? 'none',
-        'feature_schema_version': 'logmel-v1',
-        'label': analysis.need.name,
-        'confidence': analysis.probability,
-        'abstention_reason': switch (analysis.need) {
-          CryNeed.uncertain => 'low_confidence',
-          // Not an abstention by the need classifier: the clip was rejected
-          // upstream as not being an infant cry, and reporting it as low
-          // confidence would poison the calibration telemetry.
-          CryNeed.notCry => 'not_a_cry',
-          _ => null,
-        },
-        'evidence_codes': const ['on_device_inference'],
-      }),
+      body: jsonEncode(onDeviceResultPayload(analysis)),
     );
-    if (response.statusCode != 202) {
-      throw StateError('Analiz sonucu backend\'e iletilemedi.');
+    if (response.statusCode == 202) return;
+
+    // 4xx means this exact body will never be accepted, however many times it
+    // is resent. Separating the two lets the queue drop a poisoned record
+    // instead of retrying it in front of every later result forever.
+    if (response.statusCode >= 400 && response.statusCode < 500) {
+      throw PermanentSyncFailure(
+        statusCode: response.statusCode,
+        body: response.body,
+      );
     }
+    throw TransientSyncFailure(statusCode: response.statusCode);
   }
 }
