@@ -62,3 +62,13 @@ assets/models/*.npy
 # Secrets and local env
 .env
 *.env.local
+
+# Gradle (project-local user home used by the Windows build scripts)
+.gradle-user-home/
+/android/build/
+/android/.gradle/
+
+# Build/run transcripts captured while debugging the Android build
+build_*.txt
+build_*.log
+run_out.txt
