@@ -12,9 +12,14 @@ always prioritises red-flag escalation.
 - On-device log-Mel extraction that matches the training pipeline (correlation
   1.0000 against librosa, see `ml/scripts/check_dart_parity.py`).
 - On-device TFLite inference with temperature scaling and abstention
-  (`mobilenetv3_small_cry_v8`, gate status `poc-only`).
-- Local persistence for onboarding, settings and analysis history; user and baby
-  profile are kept in `FlutterSecureStorage`.
+  (`mobilenetv3_small_cry_v9`, gate status `poc-only`), preceded by two
+  independent open-set gates: a pitch-based `CryAcousticGate` that needs no
+  model and the learned `cry_gate_v1` (test cry recall 0.967, non-cry
+  rejection 1.00).
+- Everything derived from a recording — analysis history, feedback, the sync
+  queue — encrypted in `FlutterSecureStorage` alongside the user and baby
+  profile, with a bounded retention window (7/30/90 days, default 30) and a
+  confirmed "delete all my data" flow. See `docs/PRIVACY_AND_KVKK.md`.
 - Offline sync queue that retries when the app returns to the foreground.
 - FastAPI backend scaffold with Keycloak, PostgreSQL migrations, Celery worker
   and bounded-context routers.
@@ -23,29 +28,43 @@ always prioritises red-flag escalation.
 
 ## Model performance
 
-Measured on a baby-disjoint test split of 64 clips (`ml/models/checkpoints_v8/`).
+Measured on the baby-disjoint test split of 63 clips with
+`python scripts/verify_tflite.py --config configs/baseline_v9.yaml`.
 Coverage is the share of clips the model answers instead of abstaining.
 
 | Artefact | Coverage | Accuracy | Macro F1 |
 |---|---|---|---|
-| Keras checkpoint | 93.8% | 76.7% | 0.719 |
-| Shipped int8 TFLite | 82.8% | 71.7% | 0.709 |
+| Keras checkpoint (v9) | 100% | - | 0.767 |
+| Shipped int8 TFLite (v9) | 100% | 81.0% | 0.471 |
 
-Per-class F1 on the shipped model: hunger 0.78, discomfort 0.55, fussiness 0.80.
-`discomfort` is the weak class — recall is 0.44 because it is most often confused
-with `hunger`.
+**The shipped model fails the repository's own quantisation gate.** int8
+conversion costs 0.295 macro F1 against a 0.10 budget, so
+`scripts/verify_tflite.py` exits non-zero on the artefact that is in
+`assets/models/`. Treat every number above as a research POC and nothing else.
+Fixing it means quantisation-aware training or a float16 export, not more
+tuning of the current split.
 
-These numbers come from 441 clips total (310 hunger, 91 discomfort, 40
-fussiness) with parent-reported labels. That is far too little data for a
-release-grade claim; treat the model as a research POC.
+Per-class F1 on the shipped model: hunger 0.90, discomfort 0.18,
+fussiness 0.33. Accuracy looks respectable only because 52 of the 63 test
+clips are `hunger`; the minority classes have 6 and 5 clips, which is far too
+few for the macro figure to mean much either way.
+
+These numbers come from parent-reported labels across a corpus dominated by
+one class. That is not enough data for any release-grade claim.
 
 ## What is not yet implemented
 
 - Release-grade model quality. Reaching ~80% macro F1 needs substantially more
   `discomfort` and `fussiness` data, not further tuning of the current split.
-- Encrypted analysis history (only user and baby profile are encrypted).
-- Production command handlers wired end-to-end (backend routes are mostly stubs).
-- Voice-activity detection and best-segment selection.
+- A shipped export that passes its own quantisation gate (see above).
+- Multi-window inference. The device code is written and tested, but scoring
+  several windows measurably *lowers* macro F1 with the current model, so
+  `windowCount` stays at 1. `ml/README.md` has the numbers and the reason.
+- Production command handlers beyond the on-device result endpoint: the
+  family, monitoring, alerting, device and reporting routers are still stubs,
+  so there is no baby registration and therefore no full round trip yet.
+- The SQL prediction adapter is only exercised against a real PostgreSQL; the
+  router tests use an in-memory repository.
 - Public beta release (see `docs/BETA_RELEASE_GATE.md`).
 
 ## Run the mobile app
@@ -54,6 +73,19 @@ release-grade claim; treat the model as a research POC.
 flutter pub get
 flutter test
 flutter run
+```
+
+The backend has its own suite, and one Flutter test guards the payload fixture
+the backend contract test reads:
+
+```bash
+cd backend && python -m pytest
+```
+
+After changing the request body the app sends, regenerate that fixture:
+
+```bash
+dart run tool/dump_sync_contract_fixture.dart
 ```
 
 ## Run the backend
@@ -87,18 +119,19 @@ Current best configuration (ImageNet init, focal loss, SpecAugment, balanced
 oversampling, frozen backbone):
 
 ```bash
-python training/train.py --config configs/baseline_v8.yaml
-python training/evaluate.py --config configs/baseline_v8.yaml
-python training/export_tflite.py --config configs/baseline_v8.yaml
-python scripts/verify_tflite.py --config configs/baseline_v8.yaml
+python training/train.py --config configs/baseline_v9.yaml
+python training/evaluate.py --config configs/baseline_v9.yaml
+python training/export_tflite.py --config configs/baseline_v9.yaml
+python scripts/verify_tflite.py --config configs/baseline_v9.yaml
 ```
 
-Two checks guard the on-device path and are worth running after any change to
-feature extraction:
+Three checks guard the on-device path and are worth running after any change to
+feature extraction or to the inference rule:
 
 ```bash
-python scripts/check_dart_parity.py   # Dart extractor vs librosa
-python scripts/verify_tflite.py       # shipped .tflite vs Keras checkpoint
+python scripts/check_dart_parity.py     # Dart extractor vs librosa
+python scripts/verify_tflite.py         # shipped .tflite vs Keras checkpoint
+python scripts/eval_window_voting.py    # single window vs multi-window voting
 ```
 
 ## Architecture
