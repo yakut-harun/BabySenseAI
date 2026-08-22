@@ -1,12 +1,16 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local/local_store.dart';
 import '../data/repositories/hybrid_auth_repository.dart';
 import '../data/repositories/local_repositories.dart';
 import '../data/repositories/mock_repositories.dart';
+import '../services/analysis_runtime.dart';
 import '../services/backend_auth_service.dart';
 import '../services/babysense_api_client.dart';
+import '../services/sync_service.dart';
 import '../domain/entities/app_models.dart';
 import '../domain/repositories/app_repositories.dart';
 import '../domain/usecases/app_usecases.dart';
@@ -16,6 +20,9 @@ import '../services/capture_audio_analysis_service.dart';
 
 final localStoreProvider = Provider<LocalAppStore>((ref) {
   throw UnimplementedError('LocalAppStore must be overridden in main()');
+});
+final analysisRuntimeProvider = Provider<AnalysisRuntime>((ref) {
+  throw UnimplementedError('AnalysisRuntime must be overridden in main()');
 });
 final mockStoreProvider = Provider((ref) => MockAppStore());
 final audioCaptureServiceProvider = Provider((ref) => AudioCaptureService());
@@ -33,6 +40,12 @@ final backendAuthServiceProvider = Provider((ref) => BackendAuthService());
 final apiClientProvider = Provider(
   (ref) => BabysenseApiClient(authService: ref.watch(backendAuthServiceProvider)),
 );
+final syncServiceProvider = Provider(
+  (ref) => SyncService(
+    store: ref.watch(localStoreProvider),
+    apiClient: ref.watch(apiClientProvider),
+  ),
+);
 final authRepositoryProvider = Provider<AuthRepository>(
   (ref) => HybridAuthRepository(
     store: ref.watch(localStoreProvider),
@@ -46,8 +59,9 @@ final analysisRepositoryProvider = Provider<LocalAnalysisRepository>(
   (ref) => LocalAnalysisRepository(
     ref.watch(localStoreProvider),
     ref.watch(captureAudioAnalysisServiceProvider),
-    ref.watch(apiClientProvider),
+    ref.watch(syncServiceProvider),
   ),
+  dependencies: [captureAudioAnalysisServiceProvider],
 );
 final monitoringRepositoryProvider = Provider<MonitoringRepository>(
   (ref) => MockMonitoringRepository(ref.watch(mockStoreProvider)),
@@ -181,6 +195,10 @@ final audioRecordViewModelProvider =
     AnalyseCry(ref.watch(analysisRepositoryProvider)),
     ref.watch(captureAudioAnalysisServiceProvider),
   ),
+  dependencies: [
+    captureAudioAnalysisServiceProvider,
+    analysisRepositoryProvider,
+  ],
 );
 
 class MonitoringViewModel extends StateNotifier<AsyncValue<MonitoringSession?>> {
@@ -206,3 +224,38 @@ final monitoringViewModelProvider =
 /// Demo service kept for unit tests and offline development fallback.
 final demoAudioAnalysisServiceProvider =
     Provider<AudioAnalysisService>((ref) => DemoAudioAnalysisService());
+
+/// Retries pending backend sync when the app returns to the foreground.
+class SyncLifecycleWrapper extends ConsumerStatefulWidget {
+  const SyncLifecycleWrapper({required this.child, super.key});
+  final Widget child;
+
+  @override
+  ConsumerState<SyncLifecycleWrapper> createState() =>
+      _SyncLifecycleWrapperState();
+}
+
+class _SyncLifecycleWrapperState extends ConsumerState<SyncLifecycleWrapper>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(syncServiceProvider).syncPending());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

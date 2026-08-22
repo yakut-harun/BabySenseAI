@@ -101,6 +101,9 @@ class MockAnalysisRepository implements AnalysisRepository, HistoryRepository {
 
   @override
   Future<void> submitFeedback(String id, bool helpful) async {}
+
+  @override
+  bool? feedbackFor(String id) => null;
 }
 
 class MockMonitoringRepository implements MonitoringRepository {

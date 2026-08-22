@@ -1,5 +1,5 @@
 {
-  "modelVersion": "mobilenetv3_small_cry_v5",
+  "modelVersion": "mobilenetv3_small_cry_v9",
   "labels": [
     "hunger",
     "discomfort",
@@ -10,10 +10,10 @@
     256,
     3
   ],
-  "abstentionThreshold": 0.6100000000000003,
-  "temperature": 0.6297382342408502,
-  "deploymentStatus": "poc-research",
-  "featureSchemaVersion": "logmel-v1",
+  "abstentionThreshold": 0.35333333333333333,
+  "temperature": 0.5696970788799327,
+  "deploymentStatus": "poc-only",
+  "featureSchemaVersion": "logmel-v2-active-window",
   "preprocessingVersion": "preprocess-v1",
   "sampleRateHz": 16000,
   "nFft": 400,

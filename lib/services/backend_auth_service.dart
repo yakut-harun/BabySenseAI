@@ -50,7 +50,7 @@ final class BackendAuthService {
       ),
     );
 
-    if (result == null || result.accessToken == null) {
+    if (result.accessToken == null) {
       throw StateError('Keycloak oturumu başlatılamadı.');
     }
 

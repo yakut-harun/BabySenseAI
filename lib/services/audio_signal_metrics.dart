@@ -16,7 +16,12 @@ final class AudioSignalMetrics {
   static const int sampleRateHz = 16000;
   static const int frameSize = 400; // 25 ms at 16 kHz
   static const int hopSize = 160; // 10 ms at 16 kHz
-  static const double activityRmsThreshold = 500;
+
+  /// Absolute floor, in int16 units, below which a frame is digital silence.
+  ///
+  /// This is only a guard against an all-zero clip. The activity decision
+  /// itself is relative — see [adaptiveActivityFloor].
+  static const double silenceFloorRms = 40;
   static const int clipThreshold = 32000;
 
   factory AudioSignalMetrics.fromPcm(
@@ -42,20 +47,59 @@ final class AudioSignalMetrics {
   static double _activityRatio(Int16List samples) {
     if (samples.length < frameSize) return 0;
 
+    final frameRms = _frameRms(samples);
+    if (frameRms.isEmpty) return 0;
+
+    final floor = adaptiveActivityFloor(frameRms);
     var activeFrames = 0;
-    var totalFrames = 0;
-    for (var offset = 0; offset + frameSize <= samples.length; offset += hopSize) {
-      totalFrames++;
+    for (final rms in frameRms) {
+      if (rms >= floor) activeFrames++;
+    }
+    return activeFrames / frameRms.length;
+  }
+
+  static Float64List _frameRms(Int16List samples) {
+    final frameCount = 1 + (samples.length - frameSize) ~/ hopSize;
+    if (frameCount <= 0) return Float64List(0);
+    final result = Float64List(frameCount);
+    for (var frame = 0; frame < frameCount; frame++) {
+      final start = frame * hopSize;
       var sumSquares = 0.0;
-      for (var index = offset; index < offset + frameSize; index++) {
+      for (var index = start; index < start + frameSize; index++) {
         final value = samples[index].toDouble();
         sumSquares += value * value;
       }
-      final rms = sqrt(sumSquares / frameSize);
-      if (rms >= activityRmsThreshold) activeFrames++;
+      result[frame] = sqrt(sumSquares / frameSize);
     }
-    return totalFrames == 0 ? 0 : activeFrames / totalFrames;
+    return result;
   }
+}
+
+/// Energy floor derived from the clip itself rather than a fixed amplitude.
+///
+/// A fixed threshold — this file used to require an RMS of 500 — encodes an
+/// assumption about microphone gain that no handset honours. Input gain varies
+/// by an order of magnitude across devices, so the same newborn two metres away
+/// clears the bar on one phone and reads as silence on another. That is how a
+/// genuine cry ended up rejected before it ever reached the model.
+///
+/// What actually distinguishes signal from room tone is a ratio: how far the
+/// loud part stands out from the rest of this particular clip.
+///
+/// The peak-relative term leads deliberately. Deriving the floor from the noise
+/// floor alone breaks on continuously loud audio — a cry with no pauses has a
+/// 20th percentile close to its peak, and any multiple of that excludes every
+/// frame, making the whole recording read as silence.
+double adaptiveActivityFloor(Float64List frameRms) {
+  if (frameRms.isEmpty) return double.infinity;
+  final sorted = Float64List.fromList(frameRms)..sort();
+  final noiseFloor = sorted[(sorted.length * .2).floor()];
+  final peak = sorted.last;
+
+  // Lift the floor above a noisy room, but never past half the peak, so the
+  // loudest frames always survive.
+  final noiseAware = min(noiseFloor * 2.5, peak * .5);
+  return max(max(peak * .15, noiseAware), AudioSignalMetrics.silenceFloorRms);
 }
 
 Int16List pcmBytesToInt16List(Uint8List bytes) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../domain/cry_analysis.dart';
 import '../data/local/local_store.dart';
 import 'babysense_api_client.dart';
 
@@ -44,7 +45,7 @@ final class SyncService {
   }
 
   /// Adds a record to the sync queue and attempts an immediate sync.
-  Future<void> addAndSync(String id, dynamic analysis) async {
+  Future<void> addAndSync(String id, CryAnalysis analysis) async {
     final record = SyncRecord(
       id: id,
       analysis: analysis,

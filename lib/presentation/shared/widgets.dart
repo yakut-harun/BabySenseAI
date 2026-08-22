@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/safety_content.dart';
+import '../../services/analysis_runtime.dart';
 
 class SafetyNotice extends StatelessWidget {
   const SafetyNotice({super.key, this.compact = false});
@@ -36,6 +37,54 @@ class LocalCaptureBadge extends StatelessWidget {
         label: const Text('Cihaz içi kayıt'),
         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
       );
+}
+
+class AnalysisReadyBadge extends StatelessWidget {
+  const AnalysisReadyBadge({required this.runtime, super.key});
+  final AnalysisRuntime runtime;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              runtime.isLoading
+                  ? Icons.hourglass_top_outlined
+                  : runtime.isReady
+                      ? Icons.psychology_outlined
+                      : Icons.info_outline,
+              color: runtime.isLoading
+                  ? colors.primary
+                  : runtime.isReady
+                      ? colors.primary
+                      : colors.error,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    runtime.statusLabel,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (runtime.detailMessage != null) ...[
+                    const SizedBox(height: 4),
+                    Text(runtime.detailMessage!),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class DemoBadge extends StatelessWidget {

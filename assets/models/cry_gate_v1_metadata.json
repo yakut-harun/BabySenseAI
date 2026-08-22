@@ -1,0 +1,31 @@
+{
+  "modelVersion": "cry_gate_v1",
+  "labels": [
+    "cry",
+    "not_cry"
+  ],
+  "inputShape": [
+    128,
+    256,
+    3
+  ],
+  "cryThreshold": 0.5700000000000002,
+  "deploymentStatus": "poc-only",
+  "testMetrics": {
+    "cryRecall": 0.9668874172185431,
+    "notCryRejectionRate": 1.0,
+    "cryPrecision": 1.0,
+    "accuracy": 0.975,
+    "truePositive": 146,
+    "falsePositive": 0,
+    "falseNegative": 5,
+    "trueNegative": 49
+  },
+  "featureSchemaVersion": "logmel-v2-active-window",
+  "preprocessingVersion": "preprocess-v1",
+  "sampleRateHz": 16000,
+  "nFft": 400,
+  "hopLength": 160,
+  "nMels": 128,
+  "timeFrames": 256
+}

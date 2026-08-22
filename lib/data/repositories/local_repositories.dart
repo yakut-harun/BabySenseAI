@@ -3,8 +3,8 @@ import 'package:uuid/uuid.dart';
 import '../../domain/entities/app_models.dart';
 import '../../domain/repositories/app_repositories.dart';
 import '../../services/audio_analysis_service.dart';
-import '../../services/babysense_api_client.dart';
-import 'local_store.dart';
+import '../../services/sync_service.dart';
+import '../local/local_store.dart';
 
 class LocalAppPreferencesRepository implements AppPreferencesRepository {
   LocalAppPreferencesRepository(this._store);
@@ -24,7 +24,7 @@ class LocalAuthRepository implements AuthRepository {
   final LocalAppStore _store;
 
   @override
-  Future<AppUser?> currentUser() async => _store.user;
+  Future<AppUser?> currentUser() async => _store.getUser();
 
   @override
   Future<AppUser> signIn(String email, String password) async {
@@ -59,7 +59,7 @@ class LocalBabyProfileRepository implements BabyProfileRepository {
   final LocalAppStore _store;
 
   @override
-  Future<BabyProfile> getProfile() async => _store.babyProfile;
+  Future<BabyProfile> getProfile() async => _store.getBabyProfile();
 
   @override
   Future<void> saveProfile(BabyProfile profile) async {
@@ -68,10 +68,10 @@ class LocalBabyProfileRepository implements BabyProfileRepository {
 }
 
 class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
-  LocalAnalysisRepository(this._store, this._service, [this._apiClient]);
+  LocalAnalysisRepository(this._store, this._service, [this._syncService]);
   final LocalAppStore _store;
   final AudioAnalysisService _service;
-  final BabysenseApiClient? _apiClient;
+  final SyncService? _syncService;
 
   @override
   Future<AnalysisRecord> analyseRecording() async {
@@ -82,17 +82,7 @@ class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
     final history = [record, ..._store.analysisHistory];
     await _store.saveAnalysisHistory(history);
 
-    final apiClient = _apiClient;
-    if (apiClient != null) {
-      try {
-        await apiClient.submitOnDeviceResult(
-          observationId: record.id,
-          analysis: record.analysis,
-        );
-      } catch (_) {
-        // Backend sync is best-effort in the MVP.
-      }
-    }
+    await _syncService?.addAndSync(record.id, record.analysis);
     return record;
   }
 
@@ -109,7 +99,14 @@ class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
       List<AnalysisRecord>.unmodifiable(_store.analysisHistory);
 
   @override
-  Future<void> submitFeedback(String id, bool helpful) async {}
+  Future<void> submitFeedback(String id, bool helpful) async {
+    final feedback = Map<String, bool>.from(_store.analysisFeedback);
+    feedback[id] = helpful;
+    await _store.saveAnalysisFeedback(feedback);
+  }
+
+  @override
+  bool? feedbackFor(String id) => _store.analysisFeedback[id];
 }
 
 class LocalSettingsRepository implements SettingsRepository {

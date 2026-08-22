@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/providers.dart';
-import '../../domain/cry_analysis.dart';
 import '../../domain/entities/app_models.dart';
 import '../shared/widgets.dart';
 
@@ -74,7 +73,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 child: TextButton(
                   onPressed: () async {
                     await ref.read(preferencesRepositoryProvider).completeOnboarding();
-                    if (mounted) context.go('/login');
+                    if (context.mounted) context.go('/login');
                   },
                   child: const Text('Atla'),
                 ),
@@ -144,7 +143,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           if (await ref
                                   .read(authViewModelProvider.notifier)
                                   .signInWithKeycloak() &&
-                              mounted) {
+                              context.mounted) {
                             context.go('/home');
                           }
                         },
@@ -158,7 +157,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ],
       actionLabel: state.isLoading ? 'Giriş yapılıyor...' : 'Giriş yap',
       onAction: state.isLoading ? null : () async {
-        if (await ref.read(authViewModelProvider.notifier).signIn(email.text, password.text) && mounted) context.go('/home');
+        if (await ref.read(authViewModelProvider.notifier).signIn(email.text, password.text) && context.mounted) context.go('/home');
       },
       footer: TextButton(onPressed: () => context.go('/register'), child: const Text('Hesabın yok mu? Kaydol')),
     );
@@ -192,7 +191,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       ],
       actionLabel: state.isLoading ? 'Hesap oluşturuluyor...' : 'Hesap oluştur',
       onAction: state.isLoading ? null : () async {
-        if (await ref.read(authViewModelProvider.notifier).register(name.text, email.text, password.text) && mounted) context.go('/home');
+        if (await ref.read(authViewModelProvider.notifier).register(name.text, email.text, password.text) && context.mounted) context.go('/home');
       },
       footer: const SafetyNotice(compact: true),
     );
@@ -222,14 +221,19 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final baby = ref.watch(babyProfileProvider);
     final notifications = ref.watch(notificationsProvider).valueOrNull ?? [];
+    final runtime = ref.watch(analysisRuntimeProvider);
     return ListView(padding: const EdgeInsets.all(20), children: [
       Text('Merhaba${baby.valueOrNull == null ? '' : ', ${baby.valueOrNull!.name}’nin ailesi'}', style: Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height: 6), const Text('Bugün bebeğinizin ritmini birlikte takip edelim.'),
       const SizedBox(height: 20), const LocalCaptureBadge(),
+      const SizedBox(height: 12), AnalysisReadyBadge(runtime: runtime),
       const SizedBox(height: 20),
       Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Hızlı analiz', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-        const SizedBox(height: 8), const Text('8–12 saniyelik örnekle bakım önerileri alın.'),
+        const SizedBox(height: 8),
+        Text(runtime.isReady
+            ? '8–12 saniyelik örnekle cihaz içi analiz başlatın.'
+            : 'Kayıt alınabilir; model hazır olunca sınıflandırma devreye girer.'),
         const SizedBox(height: 16), FilledButton.icon(onPressed: () => context.push('/audio-record'), icon: const Icon(Icons.mic_none), label: const Text('Ses analizi başlat')),
       ]))),
       const SizedBox(height: 20), SectionTitle('Son uyarılar', action: TextButton(onPressed: () => context.go('/notifications'), child: const Text('Tümü'))),
@@ -269,6 +273,7 @@ class AudioRecordScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(audioRecordViewModelProvider);
+    final runtime = ref.watch(analysisRuntimeProvider);
     final remainingSeconds = state.phase == AudioRecordPhase.recording
         ? (10 * (1 - state.recordingProgress)).ceil().clamp(0, 10)
         : 10;
@@ -279,6 +284,8 @@ class AudioRecordScreen extends ConsumerWidget {
         padding: const EdgeInsets.all(20),
         children: [
           const LocalCaptureBadge(),
+          const SizedBox(height: 12),
+          AnalysisReadyBadge(runtime: runtime),
           const SizedBox(height: 20),
           Center(
             child: Stack(
@@ -344,6 +351,7 @@ class AudioRecordScreen extends ConsumerWidget {
                         .read(audioRecordViewModelProvider.notifier)
                         .startAnalysis();
                     if (record != null && context.mounted) {
+                      ref.invalidate(historyProvider);
                       context.go('/prediction/${record.id}');
                     }
                   },
@@ -391,8 +399,8 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
     Icon(Icons.equalizer, size: 112, color: Theme.of(context).colorScheme.primary),
     const SizedBox(height: 20), Text('${session?.environmentLevel ?? 28} dB', style: Theme.of(context).textTheme.displaySmall),
     const Text('Örnek ortam seviyesi'), const Spacer(),
-    const Card(child: ListTile(leading: const Icon(Icons.info_outline), title: const Text('Canlı veri simülasyonu'), subtitle: const Text('Gerçek WebSocket ve cihaz bağlantısı bu aşamada etkin değildir.'))),
-    FilledButton.tonal(onPressed: () async { await ref.read(monitoringViewModelProvider.notifier).stop(widget.sessionId); if (mounted) context.go('/monitoring'); }, child: const Text('İzlemeyi durdur')),
+    const Card(child: ListTile(leading: Icon(Icons.info_outline), title: Text('Canlı veri simülasyonu'), subtitle: Text('Gerçek WebSocket ve cihaz bağlantısı bu aşamada etkin değildir.'))),
+    FilledButton.tonal(onPressed: () async { await ref.read(monitoringViewModelProvider.notifier).stop(widget.sessionId); if (context.mounted) context.go('/monitoring'); }, child: const Text('İzlemeyi durdur')),
   ])));
 }
 
@@ -407,21 +415,56 @@ class PredictionScreen extends ConsumerWidget {
         final record = snapshot.data;
         if (!snapshot.hasData) return const Scaffold(body: AppLoading());
         final analysis = record!.analysis;
+        final repository = ref.read(analysisRepositoryProvider);
+        final existingFeedback = repository.feedbackFor(analysisId);
         return Scaffold(appBar: AppBar(title: const Text('Analiz sonucu')), body: ListView(padding: const EdgeInsets.all(20), children: [
           if (analysis.isDemo) const DemoBadge() else const LocalCaptureBadge(),
           const SizedBox(height: 22),
           Text('En olası ihtiyaç', style: Theme.of(context).textTheme.titleMedium),
           Text(analysis.label, style: Theme.of(context).textTheme.headlineLarge),
-          if (analysis.need != CryNeed.uncertain)
+          if (analysis.hasNeedPrediction)
             Text('${analysis.confidenceLabel} · ${(analysis.probability * 100).round()}% olasılık'),
+          if (analysis.modelVersion != null) ...[
+            const SizedBox(height: 8),
+            Text('Model: ${analysis.modelVersion}', style: Theme.of(context).textTheme.bodySmall),
+          ],
           const SizedBox(height: 24), Text('Deneyebileceğiniz adımlar', style: Theme.of(context).textTheme.titleLarge),
           ...analysis.advice.map((text) => ListTile(leading: const Icon(Icons.check_circle_outline), title: Text(text))),
           const SizedBox(height: 12), const SafetyNotice(),
           const SizedBox(height: 16), Text('Bu öneri yardımcı oldu mu?', style: Theme.of(context).textTheme.titleMedium),
-          Wrap(spacing: 8, children: [
-            OutlinedButton(onPressed: () => ref.read(analysisRepositoryProvider).submitFeedback(analysisId, true), child: const Text('Evet')),
-            OutlinedButton(onPressed: () => ref.read(analysisRepositoryProvider).submitFeedback(analysisId, false), child: const Text('Hayır')),
-          ]),
+          if (existingFeedback != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                existingFeedback ? 'Geri bildiriminiz: Evet' : 'Geri bildiriminiz: Hayır',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            )
+          else
+            Wrap(spacing: 8, children: [
+              OutlinedButton(
+                onPressed: () async {
+                  await repository.submitFeedback(analysisId, true);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Geri bildiriminiz kaydedildi.')),
+                    );
+                  }
+                },
+                child: const Text('Evet'),
+              ),
+              OutlinedButton(
+                onPressed: () async {
+                  await repository.submitFeedback(analysisId, false);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Geri bildiriminiz kaydedildi.')),
+                    );
+                  }
+                },
+                child: const Text('Hayır'),
+              ),
+            ]),
         ]));
       },
     );
@@ -439,7 +482,7 @@ class HistoryScreen extends ConsumerWidget {
       data: (records) => ListView(padding: const EdgeInsets.all(20), children: [
         Text('Geçmiş', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 8),
-        const Text('Bu cihazdaki demo analiz sonuçları.'),
+        const Text('Bu cihazdaki analiz sonuçları.'),
         const SizedBox(height: 20),
         if (records.isEmpty)
           const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('Henüz analiz yok. Ana sayfadan bir ses örneği başlatın.')))
@@ -489,7 +532,7 @@ class _BabyProfileScreenState extends ConsumerState<BabyProfileScreen> {
           FilledButton(onPressed: () async {
             await ref.read(babyRepositoryProvider).saveProfile(value.copyWith(name: name.text, notes: notes.text));
             ref.invalidate(babyProfileProvider);
-            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil kaydedildi.')));
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil kaydedildi.')));
           }, child: const Text('Kaydet')),
         ]));
       },

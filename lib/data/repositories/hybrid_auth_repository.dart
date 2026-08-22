@@ -3,7 +3,7 @@ import '../../domain/entities/app_models.dart';
 import '../../domain/repositories/app_repositories.dart';
 import '../../services/backend_auth_service.dart';
 import 'local_repositories.dart';
-import 'local_store.dart';
+import '../local/local_store.dart';
 
 /// Uses Keycloak when backend auth is enabled, otherwise local demo auth.
 final class HybridAuthRepository implements AuthRepository {

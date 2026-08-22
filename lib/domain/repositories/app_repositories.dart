@@ -23,6 +23,7 @@ abstract interface class AnalysisRepository {
   Future<AnalysisRecord> analyseRecording();
   Future<AnalysisRecord?> getById(String id);
   Future<void> submitFeedback(String id, bool helpful);
+  bool? feedbackFor(String id);
 }
 
 abstract interface class HistoryRepository {

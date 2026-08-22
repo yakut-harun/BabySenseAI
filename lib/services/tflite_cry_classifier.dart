@@ -13,12 +13,11 @@ final class TfliteCryClassifier {
     required List<CryNeed> labels,
     required double abstentionThreshold,
     required double temperature,
-    required String modelVersion,
+    required this.modelVersion,
   })  : _interpreter = interpreter,
         _labels = labels,
         _abstentionThreshold = abstentionThreshold,
-        _temperature = temperature,
-        modelVersion = modelVersion;
+        _temperature = temperature;
 
   final Interpreter _interpreter;
   final List<CryNeed> _labels;
@@ -28,11 +27,7 @@ final class TfliteCryClassifier {
 
   static TfliteCryClassifier? _cached;
 
-  static const _bundledModels = [
-    'mobilenetv3_small_cry_v5',
-    'mobilenetv3_small_cry_v4',
-    'mobilenetv3_small_cry_v2',
-  ];
+  static const _bundledModels = ['mobilenetv3_small_cry_v9'];
 
   static Future<TfliteCryClassifier?> tryLoad() async {
     if (_cached != null) return _cached;
@@ -74,9 +69,9 @@ final class TfliteCryClassifier {
     final output = List.generate(1, (_) => List.filled(_labels.length, 0.0));
     _interpreter.run(input, output);
 
-    final logits =
+    final probabilities =
         output.first.map((value) => (value as num).toDouble()).toList();
-    final calibrated = _applyTemperature(logits, _temperature);
+    final calibrated = _applyTemperature(probabilities, _temperature);
     final bestIndex = _argMax(calibrated);
     final bestProbability = calibrated[bestIndex];
 
@@ -91,6 +86,7 @@ final class TfliteCryClassifier {
         ],
         createdAt: DateTime.now(),
         isDemo: false,
+        modelVersion: modelVersion,
       );
     }
 
@@ -101,12 +97,23 @@ final class TfliteCryClassifier {
       advice: _adviceFor(_labels[bestIndex], bestProbability),
       createdAt: DateTime.now(),
       isDemo: false,
+      modelVersion: modelVersion,
     );
   }
 
+  /// Matches ml/training/calibration.py:
+  /// softmax(log(softmaxOutput) / temperature).
+  ///
+  /// The TFLite model already returns softmax probabilities, not raw logits.
+  /// Applying softmax directly to probabilities flattens the confidence values
+  /// (even when temperature is below one), which incorrectly caused valid
+  /// predictions to fall below the abstention threshold.
   List<double> _applyTemperature(List<double> probabilities, double temperature) {
     if (temperature <= 0) return probabilities;
-    final scaled = probabilities.map((value) => value / temperature).toList();
+    const epsilon = 1e-7;
+    final scaled = probabilities
+        .map((value) => log(value.clamp(epsilon, 1.0)) / temperature)
+        .toList();
     final maxValue = scaled.reduce(max);
     final expValues = scaled.map((value) => exp(value - maxValue)).toList();
     final sum = expValues.fold<double>(0, (left, right) => left + right);
@@ -147,6 +154,11 @@ final class TfliteCryClassifier {
       ],
       CryNeed.uncertain => const [
         'Model bu kayıt için yeterince emin değil.',
+      ],
+      // Decided by the cry gate before this classifier runs; it never labels a
+      // clip as not-a-cry itself.
+      CryNeed.notCry => const [
+        'Bu kayıt bebek ağlaması gibi gelmedi.',
       ],
     };
   }

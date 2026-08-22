@@ -40,12 +40,20 @@ final class BabysenseApiClient {
         'Content-Type': 'application/json',
       },
       body: jsonEncode({
-        'model_version': 'mobilenetv3_small_cry_v5',
+        // A null version means no classifier produced this result, so naming a
+        // model here would attribute an abstention to a model that never ran.
+        'model_version': analysis.modelVersion ?? 'none',
         'feature_schema_version': 'logmel-v1',
         'label': analysis.need.name,
         'confidence': analysis.probability,
-        'abstention_reason':
-            analysis.need == CryNeed.uncertain ? 'low_confidence' : null,
+        'abstention_reason': switch (analysis.need) {
+          CryNeed.uncertain => 'low_confidence',
+          // Not an abstention by the need classifier: the clip was rejected
+          // upstream as not being an infant cry, and reporting it as low
+          // confidence would poison the calibration telemetry.
+          CryNeed.notCry => 'not_a_cry',
+          _ => null,
+        },
         'evidence_codes': const ['on_device_inference'],
       }),
     );

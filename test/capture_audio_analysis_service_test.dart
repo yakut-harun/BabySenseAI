@@ -34,14 +34,32 @@ final class FakeAudioCaptureService implements AudioCapturePort {
   }
 }
 
-Int16List syntheticActiveClip({int seconds = 10}) {
+/// Voiced clip at [f0Hz] with a harmonic stack, as a real voice produces.
+Int16List syntheticVoicedClip({
+  required double f0Hz,
+  int seconds = 10,
+  double amplitude = 8000,
+}) {
   final sampleCount = AudioSignalMetrics.sampleRateHz * seconds;
   final samples = Int16List(sampleCount);
   for (var index = 0; index < samples.length; index++) {
-    samples[index] = (8000 * sin(index / 40)).round();
+    final phase = 2 * pi * f0Hz * index / AudioSignalMetrics.sampleRateHz;
+    var value = 0.0;
+    for (var harmonic = 1; harmonic <= 5; harmonic++) {
+      value += sin(phase * harmonic) / harmonic;
+    }
+    samples[index] = (amplitude * value / 3).round().clamp(-32768, 32767);
   }
   return samples;
 }
+
+/// Infant-range pitch, so the clip reaches the classifier stage.
+Int16List syntheticActiveClip({int seconds = 10}) =>
+    syntheticVoicedClip(f0Hz: 450, seconds: seconds);
+
+/// Adult-range pitch — the case that used to come back as a care need.
+Int16List syntheticAdultSpeechClip({int seconds = 10}) =>
+    syntheticVoicedClip(f0Hz: 130, seconds: seconds);
 
 void main() {
   group('AudioSignalMetrics', () {
@@ -81,10 +99,42 @@ void main() {
       final result = await service.analyse();
 
       expect(result.need, CryNeed.uncertain);
-      expect(result.advice.first, contains('8 saniye'));
+      expect(result.advice.first, contains('çok kısa'));
     });
 
-    test('accepts good clip and stays honest without a model', () async {
+    test('rejects an adult voice instead of naming a care need', () async {
+      // The regression this whole path exists for: the need classifier is a
+      // closed-set softmax, so without a gate an adult talking came back as
+      // "hunger" with a confidence figure attached.
+      final service = CaptureAudioAnalysisService(
+        capture: FakeAudioCaptureService(
+          clip: CapturedAudioClip(pcmSamples: syntheticAdultSpeechClip()),
+        ),
+      );
+
+      final result = await service.analyse();
+
+      expect(result.need, CryNeed.notCry);
+      expect(result.hasNeedPrediction, isFalse);
+      expect(result.advice.first, contains('bebek ağlaması gibi gelmedi'));
+    });
+
+    test('rejects silence as not a cry rather than guessing', () async {
+      final service = CaptureAudioAnalysisService(
+        capture: FakeAudioCaptureService(
+          clip: CapturedAudioClip(
+            pcmSamples: Int16List(AudioSignalMetrics.sampleRateHz * 10),
+          ),
+        ),
+      );
+
+      final result = await service.analyse();
+
+      expect(result.hasNeedPrediction, isFalse);
+    });
+
+    test('accepts an infant-pitched clip and stays honest without a model',
+        () async {
       final service = CaptureAudioAnalysisService(
         capture: FakeAudioCaptureService(
           clip: CapturedAudioClip(pcmSamples: syntheticActiveClip()),

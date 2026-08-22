@@ -1,4 +1,8 @@
-enum CryNeed { hunger, discomfort, fussiness, uncertain }
+/// [notCry] is deliberately distinct from [uncertain]. "We could not tell which
+/// need this is" and "this recording is not an infant cry" are different claims,
+/// and collapsing them tells a parent the app is unsure when it is in fact
+/// confident. Appended last so persisted records keep parsing by name.
+enum CryNeed { hunger, discomfort, fussiness, uncertain, notCry }
 
 enum Confidence { low, medium, high }
 
@@ -10,6 +14,7 @@ class CryAnalysis {
     required this.advice,
     required this.createdAt,
     this.isDemo = false,
+    this.modelVersion,
   });
 
   final CryNeed need;
@@ -18,12 +23,22 @@ class CryAnalysis {
   final List<String> advice;
   final DateTime createdAt;
   final bool isDemo;
+  final String? modelVersion;
+
+  /// Whether a care need was actually predicted.
+  ///
+  /// Callers must not infer this by comparing against a single enum value:
+  /// a confidence figure printed next to "bebek ağlaması algılanmadı" would be
+  /// the probability of a need the model never claimed.
+  bool get hasNeedPrediction =>
+      need != CryNeed.uncertain && need != CryNeed.notCry;
 
   String get label => switch (need) {
         CryNeed.hunger => 'Açlık',
         CryNeed.discomfort => 'Rahatsızlık / ağrı',
         CryNeed.fussiness => 'Huzursuzluk',
         CryNeed.uncertain => 'Emin değiliz',
+        CryNeed.notCry => 'Bebek ağlaması algılanmadı',
       };
 
   String get confidenceLabel => switch (confidence) {
