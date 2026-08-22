@@ -19,6 +19,7 @@ from shared.constants import (  # noqa: E402
     DONATEACRY_LICENSE,
     DONATEACRY_SOURCE,
 )
+from preprocess import has_known_baby_identity  # noqa: E402
 from validate_manifest import validate  # noqa: E402
 
 MANIFEST_COLUMNS = [
@@ -40,42 +41,55 @@ MANIFEST_COLUMNS = [
 def assign_baby_splits(
     baby_labels: dict[str, set[str]], seed: int = 42
 ) -> dict[str, str]:
-    """Deterministic baby-disjoint split with label coverage and useful holdouts."""
+    """Deterministic baby-disjoint split with label coverage and useful holdouts.
+
+    Clips whose infant identity is unknown are pinned to train. They cannot be
+    proven disjoint from anything, so putting them in validation or test would
+    make the headline metric unverifiable — the very failure the baby-disjoint
+    split exists to prevent. Inside train, an unrecognised repeat costs a little
+    effective sample size and nothing else.
+    """
     if len(baby_labels) < 9:
         raise ValueError("At least nine distinct baby groups are required for a POC split.")
 
-    groups = list(baby_labels)
+    groups = [baby_id for baby_id in baby_labels if has_known_baby_identity(baby_id)]
+    unknown = [baby_id for baby_id in baby_labels if not has_known_baby_identity(baby_id)]
+    if len(groups) < 9:
+        raise ValueError(
+            "At least nine identifiable baby groups are required for a POC split; "
+            f"found {len(groups)} (plus {len(unknown)} clips of unknown identity)."
+        )
+
     random.Random(seed).shuffle(groups)
-    assignment = {baby_id: "train" for baby_id in groups}
-    targets = {
-        "validation": max(3, round(len(groups) * 0.15)),
-        "test": max(3, round(len(groups) * 0.15)),
-    }
+    assignment = {baby_id: "train" for baby_id in groups + unknown}
+
+    # Allocate per label rather than from one pool. Roughly three quarters of
+    # babies contribute only 'hunger', so drawing 15% of babies at random fills
+    # the holdouts with hunger and leaves the minority classes with one or two
+    # clips - a test set that cannot measure the classes the model is worst at.
     used: set[str] = set()
-    for split in ("validation", "test"):
-        for label in ALLOWED_LABELS:
-            candidate = next(
-                (
-                    baby_id
-                    for baby_id in groups
-                    if baby_id not in used and label in baby_labels[baby_id]
-                ),
-                None,
+    for label in ALLOWED_LABELS:
+        contributors = [baby_id for baby_id in groups if label in baby_labels[baby_id]]
+        if len(contributors) < 3:
+            raise ValueError(
+                f"Label '{label}' has only {len(contributors)} identifiable babies; "
+                "cannot build a baby-disjoint holdout for it."
             )
-            if candidate is None:
+        quota = max(1, round(len(contributors) * 0.15))
+        for split in ("validation", "test"):
+            taken = 0
+            for baby_id in contributors:
+                if taken >= quota:
+                    break
+                if baby_id in used:
+                    continue
+                assignment[baby_id] = split
+                used.add(baby_id)
+                taken += 1
+            if taken == 0:
                 raise ValueError(
                     f"Cannot create baby-disjoint {split} coverage for label '{label}'."
                 )
-            assignment[candidate] = split
-            used.add(candidate)
-
-    for split in ("validation", "test"):
-        for baby_id in groups:
-            if sum(value == split for value in assignment.values()) >= targets[split]:
-                break
-            if baby_id not in used:
-                assignment[baby_id] = split
-                used.add(baby_id)
     return assignment
 
 

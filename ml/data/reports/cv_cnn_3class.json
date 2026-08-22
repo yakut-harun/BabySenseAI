@@ -1,0 +1,37 @@
+{
+  "model": "mobilenetv3_small imagenet fine-tune",
+  "labels": [
+    "hunger",
+    "discomfort",
+    "fussiness"
+  ],
+  "evaluated": 398,
+  "folds": 5,
+  "macroF1": 0.309009009009009,
+  "foldScores": [
+    0.3157894736842105,
+    0.2931442080378251,
+    0.31788079470198677,
+    0.3059360730593607,
+    0.3111111111111111
+  ],
+  "accuracy": 0.8618090452261307,
+  "majorityBaselineAccuracy": 0.907035175879397,
+  "confusionMatrix": [
+    [
+      343,
+      18,
+      0
+    ],
+    [
+      26,
+      0,
+      0
+    ],
+    [
+      10,
+      1,
+      0
+    ]
+  ]
+}

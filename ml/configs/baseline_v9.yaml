@@ -1,0 +1,52 @@
+model:
+  name: mobilenetv3_small_cry_v9
+  architecture: mobilenetv3_small
+  input_shape: [128, 256, 3]
+  pretrained: imagenet
+  freeze_base_epochs: 34
+
+training:
+  epochs: 36
+  batch_size: 16
+  learning_rate: 0.0005
+  fine_tune_learning_rate: 0.000005
+  validation_split_from_manifest: true
+  early_stopping_patience: 14
+  random_seed: 42
+  loss: focal
+  focal_gamma: 2.0
+  augment: true
+  augmentation_params:
+    time_shift_max: 20
+    noise_std: 0.02
+    gain_jitter: 0.12
+    freq_mask_max: 18
+    time_mask_max: 28
+    num_freq_masks: 2
+    num_time_masks: 2
+  train_sources:
+    - donate-a-cry
+    - baby_crying_sound_hf
+  oversample_minority: true
+  oversample_target_per_class: 240
+  class_weight_multipliers: {}
+
+features:
+  sample_rate_hz: 16000
+  n_mels: 128
+  n_fft: 400
+  hop_length: 160
+  time_frames: 256
+  feature_schema_version: logmel-v2-active-window
+
+export:
+  # int8 cost 0.122 macro F1 on this checkpoint (gate allows 0.10); float16 is
+  # near-lossless at roughly double the file size.
+  quantize: float16
+  representative_samples: 100
+
+paths:
+  manifest: data/manifests/v1_manifest.csv
+  processed_dir: data/processed
+  checkpoint_dir: models/checkpoints_v9
+  export_dir: models/export

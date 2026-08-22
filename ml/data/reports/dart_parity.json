@@ -1,0 +1,26 @@
+[
+  {
+    "variant": "before fixes",
+    "meanAbsDiff": NaN,
+    "maxAbsDiff": NaN,
+    "correlation": NaN
+  },
+  {
+    "variant": "+ amin floor",
+    "meanAbsDiff": 0.08697527798719064,
+    "maxAbsDiff": 0.34632902054917153,
+    "correlation": 0.9598132326930313
+  },
+  {
+    "variant": "+ top_db=80",
+    "meanAbsDiff": 0.009428021805534152,
+    "maxAbsDiff": 0.42026638984680176,
+    "correlation": 0.9940897595659
+  },
+  {
+    "variant": "+ periodic hann + center",
+    "meanAbsDiff": 8.880127379476896e-09,
+    "maxAbsDiff": 1.2915975651159317e-07,
+    "correlation": 0.9999999999999951
+  }
+]

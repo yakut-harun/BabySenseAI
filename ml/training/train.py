@@ -106,7 +106,7 @@ def build_model(
     num_classes: int,
     *,
     pretrained: str | None = None,
-) -> keras.Model:
+) -> tuple[keras.Model, keras.Model]:
     inputs = keras.Input(shape=input_shape, name="log_mel_rgb")
     weights = None if pretrained is None else "imagenet"
     base = keras.applications.MobileNetV3Small(
@@ -114,9 +114,14 @@ def build_model(
         include_top=False,
         weights=weights,
         pooling="avg",
+        include_preprocessing=False,
     )
     base.trainable = weights is None
-    x = base(inputs)
+    # Features arrive in [0, 1] from both training and on-device extraction, but
+    # MobileNetV3 weights expect [-1, 1]. Its built-in Rescaling assumes [0, 255],
+    # which would squash the whole input into [-1, -0.992], so scale explicitly.
+    x = layers.Rescaling(scale=2.0, offset=-1.0, name="to_imagenet_range")(inputs)
+    x = base(x)
     x = layers.Dropout(0.35)(x)
     outputs = layers.Dense(num_classes, activation="softmax", name="cry_logits")(x)
     model = keras.Model(inputs=inputs, outputs=outputs, name="cry_classifier_v2")
@@ -163,7 +168,14 @@ def train(config_path: Path) -> Path:
     val_rows = rows_for_split(rows, "validation")
 
     augment = bool(config["training"].get("augment", False))
-    x_train, y_train = build_xy(train_rows, augment=augment)
+    aug_params = config["training"].get("augmentation_params")
+    # Original clips stay unmodified; augmented variants are added by oversampling
+    # so every class keeps its real signal alongside perturbed copies.
+    x_train, y_train = build_xy(
+        train_rows,
+        augment=augment and not config["training"].get("oversample_minority"),
+        augmentation_params=aug_params,
+    )
     if config["training"].get("oversample_minority"):
         x_train, y_train = oversample_training_xy(
             x_train,
@@ -171,6 +183,7 @@ def train(config_path: Path) -> Path:
             target_per_class=config["training"].get("oversample_target_per_class"),
             min_per_class=config["training"].get("oversample_min_per_class"),
             augment=augment,
+            augmentation_params=aug_params,
             seed=seed,
         )
     x_val, y_val = build_xy(val_rows)

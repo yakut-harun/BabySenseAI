@@ -48,7 +48,16 @@ def pcm_to_log_mel(
     log_mel = (log_mel - log_mel.min()) / (log_mel.max() - log_mel.min() + 1e-8)
 
     if log_mel.shape[1] > target_frames:
-        start = (log_mel.shape[1] - target_frames) // 2
+        # Phone recordings often contain silence before or after the cry, so a
+        # fixed centre crop can hand the model mostly room noise. Pick the most
+        # energetic contiguous window instead; the Dart extractor does the same.
+        frame_energy = np.mean(log_mel, axis=0)
+        scores = np.convolve(
+            frame_energy,
+            np.ones(target_frames, dtype=np.float64),
+            mode="valid",
+        )
+        start = int(np.argmax(scores))
         log_mel = log_mel[:, start : start + target_frames]
     elif log_mel.shape[1] < target_frames:
         pad = target_frames - log_mel.shape[1]

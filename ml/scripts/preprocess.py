@@ -57,15 +57,31 @@ class ProcessedClip:
     source_checksum_sha256: str
 
 
+#: Prefix marking a clip whose infant identity is unknown rather than distinct.
+UNKNOWN_BABY_PREFIX = "unknown:"
+
+
 def extract_baby_id(filename: str) -> str:
+    """Recover the contributing infant's identity, or admit it is unknown.
+
+    Only donate-a-cry filenames carry a real identifier. The rest used to get a
+    synthetic id derived from the filename, which quietly asserted that every
+    clip came from a different baby. Nothing supports that: the numbered clips
+    are sequential, so consecutive files are plausibly one infant in one
+    session. Since baby ids are what make the splits disjoint, a fabricated id
+    does not merely lose information -- it manufactures a guarantee.
+
+    Returning a marked id keeps the rows distinguishable while letting the
+    manifest builder recognise that the grouping cannot be trusted.
+    """
     match = UUID_PATTERN.search(filename)
     if match:
         return match.group(0).upper()
-    stem = Path(filename).stem
-    parts = stem.split("-")
-    if len(parts) >= 2:
-        return f"anon-{parts[0]}-{parts[1]}"
-    return f"hf-anon-{stem[:24]}"
+    return f"{UNKNOWN_BABY_PREFIX}{Path(filename).stem[:32]}"
+
+
+def has_known_baby_identity(baby_id: str) -> bool:
+    return not baby_id.startswith(UNKNOWN_BABY_PREFIX)
 
 
 def is_donateacry_origin(filename: str) -> bool:
@@ -89,14 +105,47 @@ def measure_clipping_ratio(samples: np.ndarray) -> float:
     return float(np.mean(np.abs(samples) >= 0.99 * peak))
 
 
+# Matches AudioQualityGate.minActivityRatio in the Flutter app. A corpus that
+# excludes clips the phone would happily analyse trains the model on a
+# distribution it never meets in production.
+MIN_ACTIVITY_RATIO = 0.08
+MAX_CLIPPING_RATIO = 0.05
+
+
+def adaptive_activity_floor(rms: np.ndarray) -> float:
+    """Energy floor derived from the clip itself, mirroring the on-device gate.
+
+    This must stay in step with ``adaptiveActivityFloor`` in
+    lib/services/audio_signal_metrics.dart. The app and the training curation
+    should agree on what counts as activity; if they drift, clips the phone
+    happily analyses are ones the corpus threw away.
+    """
+    if rms.size == 0:
+        return float("inf")
+    noise_floor = float(np.percentile(rms, 20))
+    peak = float(np.max(rms))
+    # Lift the floor above a noisy room, but never past half the peak, so the
+    # loudest frames always survive.
+    noise_aware = min(noise_floor * 2.5, peak * 0.5)
+    return max(peak * 0.15, noise_aware, 1e-4)
+
+
 def measure_activity_ratio(samples: np.ndarray, frame_length: int = 400, hop: int = 160) -> float:
+    """Fraction of frames that stand out from this clip's own noise floor.
+
+    The previous rule was ``mean(rms >= 1.5 * median(rms))``, which inverts the
+    quality it was meant to measure: on a steady signal the median sits near the
+    peak, almost no frame reaches 1.5x it, and the score collapses toward zero.
+    A baby crying without pause therefore scored *lower* than one crying into a
+    mostly silent room, and the ``activity < 0.20`` filter discarded 85 of 457
+    donate-a-cry clips - the cleanest, most sustained cries first.
+    """
     if samples.size == 0:
         return 0.0
     rms = librosa.feature.rms(y=samples, frame_length=frame_length, hop_length=hop)[0]
     if rms.size == 0:
         return 0.0
-    threshold = max(float(np.median(rms)) * 1.5, 0.01)
-    return float(np.mean(rms >= threshold))
+    return float(np.mean(rms >= adaptive_activity_floor(rms)))
 
 
 def estimate_snr_db(samples: np.ndarray) -> float:
@@ -190,7 +239,7 @@ def process_clip(
 
     activity = measure_activity_ratio(samples)
     clipping = measure_clipping_ratio(samples)
-    if activity < 0.20 or clipping > 0.05:
+    if activity < MIN_ACTIVITY_RATIO or clipping > MAX_CLIPPING_RATIO:
         return None
 
     snr_db = estimate_snr_db(samples)

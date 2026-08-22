@@ -66,12 +66,14 @@ def oversample_training_xy(
     target_per_class: int | None = None,
     min_per_class: int | None = None,
     augment: bool = False,
+    augmentation_params: dict | None = None,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Upsample minority classes without inflating already abundant labels."""
     rng = np.random.default_rng(seed)
     features: list[np.ndarray] = []
     labels: list[int] = []
+    params = augmentation_params or {}
 
     for label_index in range(len(LABEL_TO_INDEX)):
         class_mask = y == label_index
@@ -92,7 +94,7 @@ def oversample_training_xy(
         remaining = desired - len(class_samples)
         while remaining > 0:
             pick = class_samples[rng.integers(0, len(class_samples))]
-            sample = augment_log_mel_rgb(pick) if augment else pick
+            sample = augment_log_mel_rgb(pick, **params) if augment else pick
             features.append(sample)
             labels.append(label_index)
             remaining -= 1
@@ -107,14 +109,16 @@ def build_xy(
     rows: list[ManifestRow],
     *,
     augment: bool = False,
+    augmentation_params: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     features: list[np.ndarray] = []
     labels: list[int] = []
+    params = augmentation_params or {}
     for row in rows:
         path = ML_ROOT / row.file_path
         sample = file_to_model_input(path)
         if augment:
-            sample = augment_log_mel_rgb(sample)
+            sample = augment_log_mel_rgb(sample, **params)
         features.append(sample)
         labels.append(LABEL_TO_INDEX[row.label])
     x = np.stack(features, axis=0)

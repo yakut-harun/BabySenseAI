@@ -32,23 +32,55 @@ def apply_temperature(probabilities: np.ndarray, temperature: float) -> np.ndarr
     return softmax(logits_from_probabilities(probabilities) / temperature)
 
 
-def select_threshold(probabilities: np.ndarray, labels: np.ndarray) -> tuple[float, dict[str, float]]:
-    """Choose a validation threshold while keeping at least half the clips covered."""
+def select_threshold(
+    probabilities: np.ndarray,
+    labels: np.ndarray,
+    min_coverage: float = 0.80,
+    f1_tolerance: float = 0.01,
+) -> tuple[float, dict[str, float]]:
+    """Choose an abstention threshold that balances accuracy against coverage.
+
+    Maximising covered F1 alone pushes the threshold up until only easy clips
+    remain, so the app answers "not sure" far too often. Instead, among the
+    thresholds that keep at least ``min_coverage`` of the validation clips,
+    find the best F1 and then take the *lowest* threshold whose F1 is within
+    ``f1_tolerance`` of it. If nothing satisfies the coverage floor, fall back
+    to the 50% floor used previously.
+
+    The sweep starts strictly above ``1 / num_classes``. A softmax over K
+    classes can never put less than 1/K on its argmax, so any threshold at or
+    below that is unreachable and abstention silently becomes dead code -- which
+    is exactly how v9 shipped with abstentionThreshold 0.30 over three classes
+    and a measured abstention rate of 0.0.
+    """
     predictions = np.argmax(probabilities, axis=1)
     maximums = np.max(probabilities, axis=1)
-    best: tuple[float, float, float] | None = None
-    for threshold in np.arange(0.30, 0.91, 0.01):
-        covered = maximums >= threshold
-        coverage = float(np.mean(covered))
-        if coverage < 0.50 or not np.any(covered):
-            continue
-        score = float(f1_score(labels[covered], predictions[covered], average="macro", zero_division=0))
-        candidate = (score, coverage, float(threshold))
-        if best is None or candidate > best:
-            best = candidate
-    if best is None:
+    num_classes = probabilities.shape[1]
+    sweep_start = 1.0 / num_classes + 0.02
+
+    def candidates(coverage_floor: float) -> list[tuple[float, float, float]]:
+        found = []
+        for threshold in np.arange(sweep_start, 0.96, 0.01):
+            covered = maximums >= threshold
+            coverage = float(np.mean(covered))
+            if coverage < coverage_floor or not np.any(covered):
+                continue
+            score = float(
+                f1_score(labels[covered], predictions[covered], average="macro", zero_division=0)
+            )
+            found.append((float(threshold), score, coverage))
+        return found
+
+    options = candidates(min_coverage) or candidates(0.50)
+    if not options:
         return 1.0, {"coverage": 0.0, "macroF1": 0.0}
-    return best[2], {"coverage": best[1], "macroF1": best[0]}
+
+    best_f1 = max(score for _, score, _ in options)
+    for threshold, score, coverage in options:  # ascending threshold order
+        if score >= best_f1 - f1_tolerance:
+            return threshold, {"coverage": coverage, "macroF1": score}
+    threshold, score, coverage = options[0]
+    return threshold, {"coverage": coverage, "macroF1": score}
 
 
 def expected_calibration_error(probabilities: np.ndarray, labels: np.ndarray, bins: int = 10) -> float:

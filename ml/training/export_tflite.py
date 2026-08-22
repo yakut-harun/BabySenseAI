@@ -35,7 +35,12 @@ def representative_dataset(manifest_path: Path, sample_count: int):
     return generator
 
 
-def export_tflite(config_path: Path, checkpoint: Path | None = None) -> Path:
+def export_tflite(
+    config_path: Path,
+    checkpoint: Path | None = None,
+    *,
+    allow_research_export: bool = False,
+) -> Path:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     checkpoint_dir = ML_ROOT / config["paths"]["checkpoint_dir"]
     export_dir = ML_ROOT / config["paths"]["export_dir"]
@@ -47,20 +52,33 @@ def export_tflite(config_path: Path, checkpoint: Path | None = None) -> Path:
     if not gate_path.exists():
         raise RuntimeError("Missing deployment gate. Run training/evaluate.py before export.")
     gate = json.loads(gate_path.read_text(encoding="utf-8"))
-    if gate["status"] not in {"poc-only", "poc-research"}:
-        evaluation = json.loads(
-            (checkpoint_dir / "evaluation_report.json").read_text(encoding="utf-8")
-        )
-        if float(evaluation.get("macroF1Covered", 0.0)) >= 0.20:
-            gate = {
-                "status": "poc-research",
-                "reason": "Research-only export for on-device integration testing.",
-            }
-        else:
-            raise RuntimeError(f"TFLite export blocked: {gate['reason']}")
     evaluation = json.loads(
         (checkpoint_dir / "evaluation_report.json").read_text(encoding="utf-8")
     )
+    if gate["status"] not in {"poc-only", "poc-research"}:
+        # A blocked gate is only overridable as a deliberate, logged act. Doing it
+        # automatically is how a majority-class-only model reached assets/models/.
+        if not allow_research_export:
+            raise RuntimeError(
+                f"TFLite export blocked: {gate['reason']} "
+                "Pass --allow-research-export to force a research-only build."
+            )
+        macro_f1 = float(evaluation.get("macroF1Covered", 0.0))
+        if macro_f1 < 0.20:
+            raise RuntimeError(
+                f"TFLite export blocked: macro F1 {macro_f1:.3f} is below the 0.20 research floor."
+            )
+        print(
+            f"WARNING: forcing research-only export despite gate status "
+            f"'{gate['status']}' (macro F1 {macro_f1:.3f})."
+        )
+        gate = {
+            "status": "poc-research",
+            "reason": (
+                "Research-only export forced with --allow-research-export for "
+                "on-device integration testing. Not fit for user-facing results."
+            ),
+        }
 
     model = tf.keras.models.load_model(
         model_path,
@@ -69,7 +87,8 @@ def export_tflite(config_path: Path, checkpoint: Path | None = None) -> Path:
     converter = tf.lite.TFLiteConverter.from_keras_model(model)
     converter.optimizations = [tf.lite.Optimize.DEFAULT]
 
-    if config["export"]["quantize"] == "int8":
+    quantize = config["export"]["quantize"]
+    if quantize == "int8":
         converter.representative_dataset = representative_dataset(
             manifest_path,
             config["export"]["representative_samples"],
@@ -77,6 +96,12 @@ def export_tflite(config_path: Path, checkpoint: Path | None = None) -> Path:
         converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
         converter.inference_input_type = tf.float32
         converter.inference_output_type = tf.float32
+    elif quantize == "float16":
+        # Near-lossless: weights stored as fp16, compute stays fp32. Used when
+        # full int8 costs more macro F1 than the verification gate allows.
+        converter.target_spec.supported_types = [tf.float16]
+    elif quantize not in (None, "none"):
+        raise ValueError(f"Unknown export.quantize value: {quantize!r}")
 
     tflite_model = converter.convert()
     model_version = config["model"]["name"]
@@ -108,8 +133,17 @@ def main() -> int:
         default=ML_ROOT / "configs" / "baseline_v1.yaml",
     )
     parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument(
+        "--allow-research-export",
+        action="store_true",
+        help="Force a research-only export even when the deployment gate blocks it.",
+    )
     args = parser.parse_args()
-    export_tflite(args.config, args.checkpoint)
+    export_tflite(
+        args.config,
+        args.checkpoint,
+        allow_research_export=args.allow_research_export,
+    )
     return 0
 
 
