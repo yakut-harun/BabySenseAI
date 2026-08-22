@@ -70,6 +70,42 @@ Label mapping:
 | `belly_pain`, `discomfort` | discomfort |
 | `burping`, `tired` | fussiness |
 
+## Multi-window inference: measured, not shipped
+
+The app records ten seconds and the model consumes 2.56 of them, so scoring
+several windows of one clip and averaging looks like free accuracy. It is not.
+
+`scripts/eval_window_voting.py` scores the exported int8 file on the
+baby-disjoint test split twice, once on the most energetic window alone and
+once with windowing, and reproduces `verify_tflite.py` exactly on the
+single-window path. Every aggregation rule loses:
+
+| Rule | Coverage | Accuracy | Macro F1 |
+|---|---|---|---|
+| single window (shipped) | 100% | 81.0% | 0.471 |
+| mean of windows | 100% | 79.4% | 0.405 |
+| most confident window | 100% | 76.2% | 0.399 |
+| mean of top two windows | 100% | 76.2% | 0.399 |
+| confidence-weighted mean | 100% | 77.8% | 0.402 |
+
+The windows agree with each other (1 split vote in 63 clips), so this is not
+noisy voting. `most confident window` scoring worst is the tell: the model is
+confidently wrong on the quieter windows. That follows directly from
+`training/features.py`, which always crops the most energetic window, so a
+non-peak crop is something the model has never been trained on.
+
+The fix belongs in training, not on the device: crop at a random offset during
+training so every part of a clip is seen. Until that lands,
+`CaptureAudioAnalysisService.windowCount` stays at 1. The Dart side is already
+written, so raising that number is the entire device-side change afterwards.
+
+Reproduce with:
+
+```bash
+python scripts/eval_window_voting.py --strategy mean
+python scripts/eval_window_voting.py --strategy max-confidence
+```
+
 ## Gates
 
 1. `python validate_manifest.py data/manifests/v1_manifest.csv` — consent, license, baby-disjoint split.

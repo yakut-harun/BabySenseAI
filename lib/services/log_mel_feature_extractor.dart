@@ -54,22 +54,47 @@ final class LogMelFeatureExtractor {
     return _cached!;
   }
 
-  Float32List pcmToModelInput(Int16List pcmSamples) {
-    return _buildModelInputFromParts(
-      pcmSamples: pcmSamples,
-      nFft: nFft,
-      hopLength: hopLength,
-      nMels: nMels,
-      timeFrames: timeFrames,
-      melBasisFlat: _melBasisFlat,
-      melBasisWidth: _melBasisWidth,
-    );
-  }
+  /// Default number of windows scored per clip.
+  ///
+  /// A 10 s recording holds about four non-overlapping 2.56 s windows, so five
+  /// covers the clip with a little overlap. Each extra window costs one more
+  /// interpreter run, not another spectrogram.
+  static const int defaultWindowCount = 5;
+
+  Float32List pcmToModelInput(Int16List pcmSamples) =>
+      _buildModelWindowsFromParts(
+        pcmSamples: pcmSamples,
+        nFft: nFft,
+        hopLength: hopLength,
+        nMels: nMels,
+        timeFrames: timeFrames,
+        melBasisFlat: _melBasisFlat,
+        melBasisWidth: _melBasisWidth,
+        maxWindows: 1,
+      ).first;
 
   /// Runs the heavy FFT + mel pipeline off the UI thread.
-  Future<Float32List> pcmToModelInputAsync(Int16List pcmSamples) {
+  Future<Float32List> pcmToModelInputAsync(Int16List pcmSamples) async =>
+      (await pcmToModelWindowsAsync(pcmSamples, maxWindows: 1)).first;
+
+  /// Several tensors covering the clip, most energetic window first.
+  ///
+  /// A parent records ten seconds but the model only sees 2.56 of them, so a
+  /// single crop throws away most of the evidence. The spectrogram is computed
+  /// once and sliced, which matters twice over: it is the expensive step, and
+  /// min-max normalisation runs across the whole clip exactly as
+  /// ml/training/features.py does it, so every window stays in the
+  /// distribution the model was trained on.
+  ///
+  /// Element 0 is always the window [pcmToModelInput] would have returned, so
+  /// callers can treat the extra windows as refinement over today's decision
+  /// rather than a different one.
+  Future<List<Float32List>> pcmToModelWindowsAsync(
+    Int16List pcmSamples, {
+    int maxWindows = defaultWindowCount,
+  }) {
     return compute(
-      _buildModelInput,
+      _buildModelWindows,
       _FeatureExtractRequest(
         pcmSamples: pcmSamples,
         nFft: nFft,
@@ -78,6 +103,7 @@ final class LogMelFeatureExtractor {
         timeFrames: timeFrames,
         melBasisFlat: _melBasisFlat,
         melBasisWidth: _melBasisWidth,
+        maxWindows: maxWindows,
       ),
     );
   }
@@ -93,6 +119,7 @@ final class _FeatureExtractRequest {
     required this.timeFrames,
     required this.melBasisFlat,
     required this.melBasisWidth,
+    required this.maxWindows,
   });
 
   final Int16List pcmSamples;
@@ -102,10 +129,11 @@ final class _FeatureExtractRequest {
   final int timeFrames;
   final Float64List melBasisFlat;
   final int melBasisWidth;
+  final int maxWindows;
 }
 
-Float32List _buildModelInput(_FeatureExtractRequest request) {
-  return _buildModelInputFromParts(
+List<Float32List> _buildModelWindows(_FeatureExtractRequest request) {
+  return _buildModelWindowsFromParts(
     pcmSamples: request.pcmSamples,
     nFft: request.nFft,
     hopLength: request.hopLength,
@@ -113,10 +141,11 @@ Float32List _buildModelInput(_FeatureExtractRequest request) {
     timeFrames: request.timeFrames,
     melBasisFlat: request.melBasisFlat,
     melBasisWidth: request.melBasisWidth,
+    maxWindows: request.maxWindows,
   );
 }
 
-Float32List _buildModelInputFromParts({
+List<Float32List> _buildModelWindowsFromParts({
   required Int16List pcmSamples,
   required int nFft,
   required int hopLength,
@@ -124,6 +153,7 @@ Float32List _buildModelInputFromParts({
   required int timeFrames,
   required Float64List melBasisFlat,
   required int melBasisWidth,
+  required int maxWindows,
 }) {
   final samples = Float64List(pcmSamples.length);
   for (var index = 0; index < pcmSamples.length; index++) {
@@ -139,12 +169,73 @@ Float32List _buildModelInputFromParts({
     melBasisWidth: melBasisWidth,
   );
   final normalized = _normalizeMinMax(frames);
-  final cropped = _fitTimeFrames(
+  final frameCount = normalized.length ~/ nMels;
+
+  final starts = _windowStarts(
     values: normalized,
     nMels: nMels,
+    frameCount: frameCount,
     timeFrames: timeFrames,
+    maxWindows: maxWindows,
   );
 
+  return [
+    for (final start in starts)
+      _tensorForWindow(
+        values: normalized,
+        nMels: nMels,
+        frameCount: frameCount,
+        timeFrames: timeFrames,
+        start: start,
+      ),
+  ];
+}
+
+/// Frame offsets to score, most energetic first.
+///
+/// Returns a single offset when the clip is shorter than one window.
+List<int> _windowStarts({
+  required Float64List values,
+  required int nMels,
+  required int frameCount,
+  required int timeFrames,
+  required int maxWindows,
+}) {
+  final lastStart = frameCount - timeFrames;
+  if (lastStart <= 0) return const [0];
+
+  final starts = <int>[
+    _mostEnergeticStart(
+      values: values,
+      nMels: nMels,
+      frameCount: frameCount,
+      timeFrames: timeFrames,
+    ),
+  ];
+  if (maxWindows <= 1) return starts;
+
+  // Half a window apart, so two "different" windows never share most of their
+  // content and cast what is effectively the same vote twice.
+  final minSeparation = timeFrames ~/ 2;
+  for (var index = 0; index < maxWindows; index++) {
+    final candidate = (lastStart * index / (maxWindows - 1)).round();
+    final tooClose = starts.any(
+      (existing) => (existing - candidate).abs() < minSeparation,
+    );
+    if (tooClose) continue;
+    starts.add(candidate);
+    if (starts.length >= maxWindows) break;
+  }
+  return starts;
+}
+
+Float32List _tensorForWindow({
+  required Float64List values,
+  required int nMels,
+  required int frameCount,
+  required int timeFrames,
+  required int start,
+}) {
   // Channel-last (H, W, C) layout, matching both the classifier's reshape and
   // np.stack([log_mel] * 3, axis=-1) in training. A channel-first layout here
   // would silently feed the model a scrambled image.
@@ -152,7 +243,12 @@ Float32List _buildModelInputFromParts({
   var offset = 0;
   for (var mel = 0; mel < nMels; mel++) {
     for (var frame = 0; frame < timeFrames; frame++) {
-      final value = cropped[mel * timeFrames + frame];
+      final sourceFrame = start + frame;
+      // Clips shorter than one window are zero-padded on the right, exactly as
+      // np.pad does in ml/training/features.py.
+      final value = sourceFrame < frameCount
+          ? values[mel * frameCount + sourceFrame]
+          : 0.0;
       input[offset++] = value;
       input[offset++] = value;
       input[offset++] = value;
@@ -305,50 +401,36 @@ Float64List _normalizeMinMax(Float64List values) {
   );
 }
 
-Float64List _fitTimeFrames({
+/// Start frame of the most energetic contiguous window.
+///
+/// Phone recordings often contain silence before or after the cry, so a fixed
+/// centre crop can hand the model mostly room noise. Mirrors the argmax over
+/// a boxcar convolution in ml/training/features.py (schema logmel-v2).
+int _mostEnergeticStart({
   required Float64List values,
   required int nMels,
+  required int frameCount,
   required int timeFrames,
 }) {
-  final frameCount = values.length ~/ nMels;
-  final output = Float64List(nMels * timeFrames);
-  if (frameCount >= timeFrames) {
-    // Pick the most energetic contiguous window instead of a fixed centre
-    // crop, so a cry at the start or end of the recording still reaches the
-    // model. Mirrors ml/training/features.py exactly (schema logmel-v2).
-    var bestStart = 0;
-    var currentEnergy = 0.0;
-    for (var frame = 0; frame < timeFrames; frame++) {
-      for (var mel = 0; mel < nMels; mel++) {
-        currentEnergy += values[mel * frameCount + frame];
-      }
-    }
-    var bestEnergy = currentEnergy;
-    for (var start = 1; start <= frameCount - timeFrames; start++) {
-      final leavingFrame = start - 1;
-      final enteringFrame = start + timeFrames - 1;
-      for (var mel = 0; mel < nMels; mel++) {
-        currentEnergy -= values[mel * frameCount + leavingFrame];
-        currentEnergy += values[mel * frameCount + enteringFrame];
-      }
-      if (currentEnergy > bestEnergy) {
-        bestEnergy = currentEnergy;
-        bestStart = start;
-      }
-    }
+  var bestStart = 0;
+  var currentEnergy = 0.0;
+  for (var frame = 0; frame < timeFrames; frame++) {
     for (var mel = 0; mel < nMels; mel++) {
-      for (var frame = 0; frame < timeFrames; frame++) {
-        output[mel * timeFrames + frame] =
-            values[mel * frameCount + bestStart + frame];
-      }
-    }
-    return output;
-  }
-
-  for (var mel = 0; mel < nMels; mel++) {
-    for (var frame = 0; frame < frameCount; frame++) {
-      output[mel * timeFrames + frame] = values[mel * frameCount + frame];
+      currentEnergy += values[mel * frameCount + frame];
     }
   }
-  return output;
+  var bestEnergy = currentEnergy;
+  for (var start = 1; start <= frameCount - timeFrames; start++) {
+    final leavingFrame = start - 1;
+    final enteringFrame = start + timeFrames - 1;
+    for (var mel = 0; mel < nMels; mel++) {
+      currentEnergy -= values[mel * frameCount + leavingFrame];
+      currentEnergy += values[mel * frameCount + enteringFrame];
+    }
+    if (currentEnergy > bestEnergy) {
+      bestEnergy = currentEnergy;
+      bestStart = start;
+    }
+  }
+  return bestStart;
 }

@@ -29,6 +29,7 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
     TfliteCryClassifier? classifier,
     TfliteCryGate? cryGate,
     this.recordingDurationSeconds = 10,
+    this.windowCount = 1,
   })  : _capture = capture,
         _qualityGate = qualityGate,
         _acousticGate = acousticGate,
@@ -43,6 +44,20 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
   final TfliteCryClassifier? _classifier;
   final TfliteCryGate? _cryGate;
   final int recordingDurationSeconds;
+
+  /// How many windows of the clip the classifier scores.
+  ///
+  /// Defaults to 1 — the most energetic window — because multi-window voting
+  /// was measured and it made the model worse. On the baby-disjoint test split
+  /// macro F1 falls from 0.471 to 0.405 with five windows, and every
+  /// aggregation rule tried lands in the same place (see
+  /// `ml/scripts/eval_window_voting.py`). The cause is in training, not in the
+  /// voting: `ml/training/features.py` always crops the most energetic window,
+  /// so the model has never seen a quieter one and is confidently wrong on it.
+  ///
+  /// The plumbing stays because the fix is a retrain with random-offset crops,
+  /// after which raising this number is the whole change on the device side.
+  final int windowCount;
 
   void Function(double progress)? onRecordingProgress;
 
@@ -92,25 +107,49 @@ final class CaptureAudioAnalysisService implements AudioAnalysisService {
       final featureExtractor = _featureExtractor;
       if (classifier != null && featureExtractor != null) {
         try {
-          final modelInput =
-              await featureExtractor.pcmToModelInputAsync(clip.pcmSamples);
-          final flatInput = modelInput.toList();
+          final windows = await featureExtractor.pcmToModelWindowsAsync(
+            clip.pcmSamples,
+            maxWindows: windowCount,
+          );
+          // Window 0 is the most energetic one, i.e. the single window that
+          // used to be the whole decision.
+          final primary = windows.first.toList();
 
           final cryGate = _cryGate;
-          if (cryGate != null) {
-            final probability = cryGate.cryProbability(flatInput);
-            if (!cryGate.isCry(probability)) {
-              return _notCry(
-                probability: probability,
-                advice: const [
-                  'Bu kayıt bebek ağlaması gibi gelmedi.',
-                  'Ortam sesi baskın olabilir; telefonu bebeğe yaklaştırıp tekrar deneyin.',
-                ],
-              );
+          if (cryGate == null) {
+            // Without the learned gate there is no way to tell which windows
+            // hold the cry and which hold room noise, and averaging silence
+            // into the vote would be worse than not voting at all.
+            return classifier.classify(primary);
+          }
+
+          // The cry/not-cry decision stays on the primary window alone. Its
+          // threshold was calibrated against exactly this tensor, so letting
+          // any of five windows clear it would quietly make the gate more
+          // permissive than the number it was measured at.
+          final probability = cryGate.cryProbability(primary);
+          if (!cryGate.isCry(probability)) {
+            return _notCry(
+              probability: probability,
+              advice: const [
+                'Bu kayıt bebek ağlaması gibi gelmedi.',
+                'Ortam sesi baskın olabilir; telefonu bebeğe yaklaştırıp tekrar deneyin.',
+              ],
+            );
+          }
+
+          // The remaining windows only refine which need it is, and only when
+          // the gate agrees they contain a cry — that is what keeps a pause
+          // between two wails out of the average.
+          final voting = <List<double>>[primary];
+          for (final window in windows.skip(1)) {
+            final flat = window.toList();
+            if (cryGate.isCry(cryGate.cryProbability(flat))) {
+              voting.add(flat);
             }
           }
 
-          return classifier.classify(flatInput);
+          return classifier.classifyWindows(voting);
         } catch (error, stackTrace) {
           // A failure inside feature extraction or the interpreter must not
           // surface as a raw exception on a screen a parent is reading.

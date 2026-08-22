@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 
@@ -64,22 +65,34 @@ final class TfliteCryClassifier {
     return null;
   }
 
-  CryAnalysis classify(List<double> modelInputFlat) {
-    final input = modelInputFlat.reshape([1, 128, 256, 3]);
-    final output = List.generate(1, (_) => List.filled(_labels.length, 0.0));
-    _interpreter.run(input, output);
+  CryAnalysis classify(List<double> modelInputFlat) =>
+      classifyWindows([modelInputFlat]);
 
-    final probabilities =
-        output.first.map((value) => (value as num).toDouble()).toList();
-    final calibrated = _applyTemperature(probabilities, _temperature);
-    final bestIndex = _argMax(calibrated);
-    final bestProbability = calibrated[bestIndex];
+  /// Averages the calibrated prediction over several windows of one clip.
+  ///
+  /// Ten seconds of audio contain roughly four windows the model can see, and
+  /// a baby rarely cries the same way through all of them. Averaging the
+  /// calibrated distributions rather than counting hard votes keeps a window
+  /// that was merely undecided from carrying the same weight as one the model
+  /// was sure about.
+  ///
+  /// Disagreement is treated as information, not noise: when a minority of the
+  /// windows actually picked the winning need, the reported confidence drops a
+  /// step. The average can clear the abstention threshold while the windows
+  /// underneath it point in different directions, and telling a parent
+  /// "yüksek güven" for that is the failure mode worth designing against.
+  CryAnalysis classifyWindows(List<List<double>> windows) {
+    assert(windows.isNotEmpty, 'at least one window is required');
 
-    if (bestProbability < _abstentionThreshold) {
+    final vote = aggregateWindowVotes([
+      for (final window in windows) _calibratedProbabilities(window),
+    ]);
+
+    if (vote.probability < _abstentionThreshold) {
       return CryAnalysis(
         need: CryNeed.uncertain,
         confidence: Confidence.low,
-        probability: bestProbability,
+        probability: vote.probability,
         advice: const [
           'Model bu kayıt için yeterince emin değil.',
           'Bebeğinizi kontrol edin; endişe duyarsanız sağlık uzmanına başvurun.',
@@ -90,16 +103,40 @@ final class TfliteCryClassifier {
       );
     }
 
+    final need = _labels[vote.bestIndex];
+    var confidence = _confidenceFor(vote.probability);
+    if (vote.isSplit) confidence = _oneStepLower(confidence);
+
     return CryAnalysis(
-      need: _labels[bestIndex],
-      confidence: _confidenceFor(bestProbability),
-      probability: bestProbability,
-      advice: _adviceFor(_labels[bestIndex], bestProbability),
+      need: need,
+      confidence: confidence,
+      probability: vote.probability,
+      advice: [
+        ..._adviceFor(need, vote.probability),
+        if (vote.isSplit)
+          'Kaydın farklı bölümleri farklı sonuç verdi; bu tahmini temkinli değerlendirin.',
+      ],
       createdAt: DateTime.now(),
       isDemo: false,
       modelVersion: modelVersion,
     );
   }
+
+  List<double> _calibratedProbabilities(List<double> modelInputFlat) {
+    final input = modelInputFlat.reshape([1, 128, 256, 3]);
+    final output = List.generate(1, (_) => List.filled(_labels.length, 0.0));
+    _interpreter.run(input, output);
+
+    final probabilities =
+        output.first.map((value) => (value as num).toDouble()).toList();
+    return _applyTemperature(probabilities, _temperature);
+  }
+
+  Confidence _oneStepLower(Confidence confidence) => switch (confidence) {
+        Confidence.high => Confidence.medium,
+        Confidence.medium => Confidence.low,
+        Confidence.low => Confidence.low,
+      };
 
   /// Matches ml/training/calibration.py:
   /// softmax(log(softmaxOutput) / temperature).
@@ -118,14 +155,6 @@ final class TfliteCryClassifier {
     final expValues = scaled.map((value) => exp(value - maxValue)).toList();
     final sum = expValues.fold<double>(0, (left, right) => left + right);
     return expValues.map((value) => value / sum).toList();
-  }
-
-  int _argMax(List<double> values) {
-    var bestIndex = 0;
-    for (var index = 1; index < values.length; index++) {
-      if (values[index] > values[bestIndex]) bestIndex = index;
-    }
-    return bestIndex;
   }
 
   Confidence _confidenceFor(double probability) {
@@ -162,6 +191,71 @@ final class TfliteCryClassifier {
       ],
     };
   }
+}
+
+/// Outcome of averaging one clip's windows.
+@immutable
+final class WindowVote {
+  const WindowVote({
+    required this.mean,
+    required this.bestIndex,
+    required this.agreeingWindows,
+    required this.windowCount,
+  });
+
+  /// Mean calibrated probability per class.
+  final List<double> mean;
+
+  /// Class with the highest mean probability.
+  final int bestIndex;
+
+  /// How many windows picked [bestIndex] on their own.
+  final int agreeingWindows;
+  final int windowCount;
+
+  double get probability => mean[bestIndex];
+
+  /// True when a minority of windows actually picked the winning class.
+  ///
+  /// The mean can clear the abstention threshold while the windows underneath
+  /// it point in different directions; that is a weaker result than the number
+  /// suggests, and the caller lowers the reported confidence for it.
+  bool get isSplit => agreeingWindows * 2 < windowCount;
+}
+
+/// Averages per-window calibrated distributions into a single decision.
+///
+/// Kept separate from the interpreter so the aggregation rule can be tested
+/// without a TFLite model on the machine running the tests.
+WindowVote aggregateWindowVotes(List<List<double>> calibratedPerWindow) {
+  assert(calibratedPerWindow.isNotEmpty, 'at least one window is required');
+  final classCount = calibratedPerWindow.first.length;
+  final mean = List<double>.filled(classCount, 0);
+  final winners = <int>[];
+
+  for (final window in calibratedPerWindow) {
+    assert(window.length == classCount, 'windows must agree on class count');
+    for (var index = 0; index < classCount; index++) {
+      mean[index] += window[index] / calibratedPerWindow.length;
+    }
+    winners.add(_argMaxOf(window));
+  }
+
+  final bestIndex = _argMaxOf(mean);
+  return WindowVote(
+    mean: List<double>.unmodifiable(mean),
+    bestIndex: bestIndex,
+    agreeingWindows: winners.where((winner) => winner == bestIndex).length,
+    windowCount: calibratedPerWindow.length,
+  );
+}
+
+int _argMaxOf(List<double> values) {
+  var bestIndex = 0;
+  for (var index = 1; index < values.length; index++) {
+    if (values[index] > values[bestIndex]) bestIndex = index;
+  }
+  return bestIndex;
 }
 
 extension _Reshape on List<double> {
