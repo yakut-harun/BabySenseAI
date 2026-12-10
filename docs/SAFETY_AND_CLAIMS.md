@@ -41,6 +41,15 @@ builds still parses, and the classifier stays behind
 - Naming a care need — hunger, discomfort, fussiness — while the classifier
   performs at the majority-class baseline.
 - Any published accuracy figure without an independent, representative test.
+- Presenting the gate's 1.000 non-cry rejection as a false-alarm rate. It is
+  49 clips from one source; the 95% interval is [0.927, 1.000], which at the ~3.6%
+  cry prevalence of continuous home audio spans precision 1.000 down to 0.332.
+  See `docs/MODEL_CARD.md`.
+- Describing the app as a baby monitor, or shipping an always-listening alert.
+  The app analyses a recording the caregiver starts. A monitoring mode is blocked
+  on the measurement above, not on engineering: the corpus has 49 negatives and no
+  household speech, so the false-alarm rate a parent would wake up to is unknown.
+  It is unblocked by more negatives, not by more cries.
 
 ## Escalation content
 

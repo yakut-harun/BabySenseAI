@@ -1,0 +1,44 @@
+# Every check in this repository was run by hand until now, which is why a
+# stale evaluation report once went unnoticed long enough to be written into the
+# README as a quantisation loss that did not exist. These are the checks
+# that would have caught it: the Flutter suite and the backend suite, on every push.
+#
+# ml/ is deliberately absent. Its tests import TensorFlow and librosa and read
+# the audio corpus, none of which is in the repository, so a hosted runner
+# cannot execute them. Run those from ml/ with its own venv, for example:
+#   .venv/Scripts/python -m unittest tests.test_gate_in_the_wild
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.8
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      # The contract fixture under backend/tests is generated from Dart. This
+      # suite fails if it is stale, so the Python job below is testing the
+      # payloads the device actually sends and not a file someone edited.
+      - run: flutter test
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+        working-directory: backend
+      - run: python -m pytest -q
+        working-directory: backend

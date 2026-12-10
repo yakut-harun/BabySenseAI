@@ -44,7 +44,62 @@ A second, independent gate runs in front of it: `CryAcousticGate` measures pitch
 in Dart and needs no model, which is what catches an adult voice — the learned
 gate's non-cry training data is environmental sound with no speech in it.
 
-This capability is real. Both classes have enough data to support the claim.
+This capability is real at the clip level. Both classes have enough data to
+support that claim, and nothing below withdraws it. What follows measures the
+two things the table above cannot: how the gate behaves when the cry is not the
+loudest sound present, and how little 49 negatives constrain a false-alarm rate.
+
+### Outside the corpus: what noise costs, and what 49 negatives cannot say
+
+The table above is measured on pre-trimmed clips in which the cry is the clearest
+thing in the recording. The published external-validity evidence for exactly this
+task is severe: Yao et al. ([arXiv:2005.07036](https://arxiv.org/abs/2005.07036))
+measured one model family at F1 0.656 on in-lab clips and **0.236** on continuous
+home audio from the same infants, precision falling to 0.143. A clip-level figure
+is not a nursery figure.
+
+`ml/scripts/eval_gate_in_the_wild.py` mixes each held-out cry with a held-out
+non-cry recording at a range of signal-to-noise ratios. No new data is involved;
+this is the corpus already in the repository, rearranged into a harder question.
+
+| Cry vs background | Cry recall | Mean p(cry) |
+|---|---|---|
+| clean clip | 0.967 | — |
+| +20 dB (quiet room) | 0.960 | 0.957 |
+| +10 dB | 0.848 | 0.849 |
+| +5 dB | 0.735 | 0.742 |
+| 0 dB (noise as loud as the cry) | 0.576 | 0.605 |
+| −5 dB (noise louder) | 0.364 | 0.399 |
+
+Degradation is gradual rather than catastrophic, but at 0 dB the gate misses
+**two cries in five**. A fan, a television or a sibling in the same room is a
+0-to-10 dB condition, not a +20 dB one.
+
+The reverse test is reassuring. Two non-cry recordings layered together are still
+non-cry, and a detector keying on loudness and spectral density rather than on a
+cry would start accepting them. This one does not: 1 false accept out of 49 at
++20 dB and 0 at every louder mixture.
+
+What is *not* established is the false-alarm rate. Non-cry rejection reads 1.000
+because all 49 held-out negatives were rejected, and 49 clips from a single source
+bound the true rate only to **[0.927, 1.000]** (Wilson, 95%). That interval is wide
+enough to decide whether a product works. Crying occupies about 3.6% of continuous
+home audio (Yao et al., Table 1: 14.7 cry hours in 408), and at that prevalence:
+
+| Specificity | Precision of a continuous monitor |
+|---|---|
+| 1.000 (point estimate) | 1.000 |
+| 0.927 (CI lower bound) | **0.332** |
+
+So the honest statement is that an always-listening alert built on this gate would
+be right somewhere between every time and one time in three, and the corpus cannot
+narrow that down. This is the measurement that blocks a monitoring mode, and it is
+fixed by more negatives — ordinary household recordings, speech included — not by
+more cries. The 1.000 in the table above should never be quoted on its own.
+
+This sweep measures additive noise only. Reverberation, microphone response,
+clipping and the sound classes missing from the corpus entirely (adult speech,
+older children, television) are not covered, so it is a lower bound on the gap.
 
 ## `mobilenetv3_small_cry_v9` — care-need classification
 
@@ -147,4 +202,5 @@ python training/cross_validate.py                 # 3-class, grouped CV
 python training/cross_validate.py --binary        # hunger vs other
 python training/coverage_sweep.py                 # threshold operating points
 python scripts/verify_tflite.py --config configs/baseline_v9.yaml
+python scripts/eval_gate_in_the_wild.py        # cry gate under noise
 ```

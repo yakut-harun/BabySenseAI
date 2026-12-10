@@ -1,0 +1,76 @@
+{
+  "checkpoint": "models\\checkpoints_cry_gate\\best.keras",
+  "threshold": 0.57,
+  "seed": 20260812,
+  "cryClips": 151,
+  "notCryClips": 49,
+  "clean": {
+    "cryRecall": 0.9668874172185431,
+    "notCryRejectionRate": 1.0,
+    "notCryRejectionCi95": [
+      0.9272997032640949,
+      0.9999999999999999
+    ]
+  },
+  "cryInNoise": [
+    {
+      "snrDb": 20.0,
+      "cryRecall": 0.9602649006622517,
+      "meanCryProbability": 0.9566762447357178
+    },
+    {
+      "snrDb": 10.0,
+      "cryRecall": 0.847682119205298,
+      "meanCryProbability": 0.8490683436393738
+    },
+    {
+      "snrDb": 5.0,
+      "cryRecall": 0.7350993377483444,
+      "meanCryProbability": 0.742051899433136
+    },
+    {
+      "snrDb": 0.0,
+      "cryRecall": 0.5761589403973509,
+      "meanCryProbability": 0.6051229238510132
+    },
+    {
+      "snrDb": -5.0,
+      "cryRecall": 0.36423841059602646,
+      "meanCryProbability": 0.3992009460926056
+    }
+  ],
+  "layeredNonCry": [
+    {
+      "snrDb": 20.0,
+      "falseAccepts": 1,
+      "clips": 49
+    },
+    {
+      "snrDb": 10.0,
+      "falseAccepts": 0,
+      "clips": 49
+    },
+    {
+      "snrDb": 5.0,
+      "falseAccepts": 0,
+      "clips": 49
+    },
+    {
+      "snrDb": 0.0,
+      "falseAccepts": 0,
+      "clips": 49
+    },
+    {
+      "snrDb": -5.0,
+      "falseAccepts": 0,
+      "clips": 49
+    }
+  ],
+  "continuousMonitorPrecision": {
+    "cryPrevalence": 0.03602941176470588,
+    "prevalenceSource": "Yao et al. arXiv:2005.07036 Table 1 (RW-24h)",
+    "measured": 1.0,
+    "ci_lower": 0.3320365090344676
+  },
+  "measures": "additive noise only; no reverberation, microphone response or speech"
+}
