@@ -38,7 +38,8 @@ final preferencesRepositoryProvider = Provider<AppPreferencesRepository>(
 );
 final backendAuthServiceProvider = Provider((ref) => BackendAuthService());
 final apiClientProvider = Provider(
-  (ref) => BabysenseApiClient(authService: ref.watch(backendAuthServiceProvider)),
+  (ref) =>
+      BabysenseApiClient(authService: ref.watch(backendAuthServiceProvider)),
 );
 final syncServiceProvider = Provider(
   (ref) => SyncService(
@@ -80,22 +81,27 @@ final privacyRepositoryProvider = Provider<PrivacyRepository>(
 );
 
 final launchDestinationProvider = FutureProvider<String>((ref) {
-  return GetLaunchDestination(
-    ref.watch(preferencesRepositoryProvider),
-    ref.watch(authRepositoryProvider),
-  )();
+  return (() async {
+    final store = ref.watch(localStoreProvider);
+    if (!store.onboardingComplete) return '/onboarding';
+    return (await store.getBabyProfile()).name.trim().isEmpty
+        ? '/setup'
+        : '/home';
+  })();
 });
 
-final babyProfileProvider = FutureProvider<BabyProfile>((ref) =>
-    ref.watch(babyRepositoryProvider).getProfile());
+final babyProfileProvider = FutureProvider<BabyProfile>(
+    (ref) => ref.watch(babyRepositoryProvider).getProfile());
 final historyProvider = FutureProvider<List<AnalysisRecord>>(
-    (ref) => ref.watch(analysisRepositoryProvider).getHistory());
+  (ref) => ref.watch(analysisRepositoryProvider).getHistory(),
+  dependencies: [analysisRepositoryProvider],
+);
 final notificationsProvider = FutureProvider<List<AppNotification>>(
     (ref) => ref.watch(notificationRepositoryProvider).getAll());
-final settingsProvider =
-    FutureProvider<UserSettings>((ref) => ref.watch(settingsRepositoryProvider).get());
-final subscriptionProvider =
-    FutureProvider<Subscription>((ref) => ref.watch(premiumRepositoryProvider).get());
+final settingsProvider = FutureProvider<UserSettings>(
+    (ref) => ref.watch(settingsRepositoryProvider).get());
+final subscriptionProvider = FutureProvider<Subscription>(
+    (ref) => ref.watch(premiumRepositoryProvider).get());
 
 class AuthViewModel extends StateNotifier<AsyncValue<void>> {
   AuthViewModel(this._repository) : super(const AsyncData(null));
@@ -142,14 +148,17 @@ class AudioRecordUiState {
     this.phase = AudioRecordPhase.idle,
     this.recordingProgress = 0,
     this.errorMessage,
+    this.audioLevel = 0,
   });
 
   final AudioRecordPhase phase;
   final double recordingProgress;
   final String? errorMessage;
+  final double audioLevel;
 
   bool get isBusy =>
-      phase == AudioRecordPhase.recording || phase == AudioRecordPhase.analysing;
+      phase == AudioRecordPhase.recording ||
+      phase == AudioRecordPhase.analysing;
 }
 
 class AudioRecordViewModel extends StateNotifier<AudioRecordUiState> {
@@ -160,36 +169,57 @@ class AudioRecordViewModel extends StateNotifier<AudioRecordUiState> {
   final CaptureAudioAnalysisService _analysisService;
 
   Future<AnalysisRecord?> startAnalysis() async {
+    if (state.isBusy) return null;
     state = const AudioRecordUiState(
       phase: AudioRecordPhase.recording,
       recordingProgress: 0,
     );
 
     _analysisService.onRecordingProgress = (progress) {
+      if (!mounted) return;
       state = AudioRecordUiState(
         phase: AudioRecordPhase.recording,
         recordingProgress: progress,
+        audioLevel: state.audioLevel,
       );
+    };
+    _analysisService.onRecordingLevel = (level) {
+      if (!mounted) return;
+      state = AudioRecordUiState(
+          phase: AudioRecordPhase.recording,
+          recordingProgress: state.recordingProgress,
+          audioLevel: level);
+    };
+    _analysisService.onAnalysisStarted = () {
+      if (mounted) {
+        state = const AudioRecordUiState(
+            phase: AudioRecordPhase.analysing, recordingProgress: 1);
+      }
     };
 
     try {
-      state = const AudioRecordUiState(
-        phase: AudioRecordPhase.analysing,
-        recordingProgress: 1,
-      );
       final record = await _analyse();
-      state = const AudioRecordUiState();
+      if (mounted) state = const AudioRecordUiState();
       return record;
+    } on AudioCaptureCancelled {
+      if (mounted) state = const AudioRecordUiState();
+      return null;
     } catch (error) {
-      state = AudioRecordUiState(
-        phase: AudioRecordPhase.error,
-        errorMessage: error.toString(),
-      );
+      if (mounted) {
+        state = const AudioRecordUiState(
+          phase: AudioRecordPhase.error,
+          errorMessage: 'Ses kontrolü tamamlanamadı. Lütfen tekrar deneyin.',
+        );
+      }
       return null;
     } finally {
       _analysisService.onRecordingProgress = null;
+      _analysisService.onRecordingLevel = null;
+      _analysisService.onAnalysisStarted = null;
     }
   }
+
+  Future<void> cancel() => _analysisService.cancel();
 }
 
 final audioRecordViewModelProvider =
@@ -204,7 +234,8 @@ final audioRecordViewModelProvider =
   ],
 );
 
-class MonitoringViewModel extends StateNotifier<AsyncValue<MonitoringSession?>> {
+class MonitoringViewModel
+    extends StateNotifier<AsyncValue<MonitoringSession?>> {
   MonitoringViewModel(this._repository) : super(const AsyncData(null));
   final MonitoringRepository _repository;
   Future<MonitoringSession?> start() async {

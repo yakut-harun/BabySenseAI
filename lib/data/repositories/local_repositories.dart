@@ -1,4 +1,5 @@
 import 'package:uuid/uuid.dart';
+import '../../core/config/app_config.dart';
 
 import '../../domain/entities/app_models.dart';
 import '../../domain/repositories/app_repositories.dart';
@@ -44,7 +45,8 @@ class LocalAuthRepository implements AuthRepository {
 
   @override
   Future<AppUser> signInWithKeycloak() async {
-    throw UnsupportedError('Keycloak girişi yalnızca backend etkinken kullanılabilir.');
+    throw UnsupportedError(
+        'Keycloak girişi yalnızca backend etkinken kullanılabilir.');
   }
 
   @override
@@ -82,7 +84,10 @@ class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
     final history = [record, ..._store.analysisHistory];
     await _store.saveAnalysisHistory(history);
 
-    await _syncService?.addAndSync(record.id, record.analysis);
+    await _store.enforceRetention();
+    if (AppConfig.useBackendAuth) {
+      await _syncService?.addAndSync(record.id, record.analysis);
+    }
     return record;
   }
 
@@ -107,6 +112,14 @@ class LocalAnalysisRepository implements AnalysisRepository, HistoryRepository {
 
   @override
   bool? feedbackFor(String id) => _store.analysisFeedback[id];
+
+  Future<void> deleteRecord(String id) async {
+    await _store.saveAnalysisHistory(
+        _store.analysisHistory.where((r) => r.id != id).toList());
+    await _store.saveAnalysisFeedback({..._store.analysisFeedback}..remove(id));
+    await _store
+        .saveSyncQueue(_store.syncQueue.where((r) => r.id != id).toList());
+  }
 }
 
 class LocalPrivacyRepository implements PrivacyRepository {

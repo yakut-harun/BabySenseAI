@@ -7,11 +7,21 @@ final class AudioSignalMetrics {
     required this.durationMilliseconds,
     required this.activityRatio,
     required this.clippingRatio,
+    required this.estimatedSnrDb,
   });
 
   final int durationMilliseconds;
   final double activityRatio;
   final double clippingRatio;
+
+  /// How far the loud part of the clip stands above the room, in dB.
+  ///
+  /// Not a quality score: it is the one variable measured to move cry recall.
+  /// Against the held-out corpus the gate recalls 0.96 of cries at +20 dB and
+  /// 0.58 at 0 dB (`ml/data/reports/gate_in_the_wild.json`), so a parent whose
+  /// recording was made next to a television needs telling that "no cry
+  /// detected" may be a miss rather than an answer.
+  final double estimatedSnrDb;
 
   static const int sampleRateHz = 16000;
   static const int frameSize = 400; // 25 ms at 16 kHz
@@ -32,6 +42,7 @@ final class AudioSignalMetrics {
       durationMilliseconds: (samples.length / sampleRateHz * 1000).round(),
       activityRatio: _activityRatio(samples),
       clippingRatio: _clippingRatio(samples),
+      estimatedSnrDb: _estimatedSnrDb(samples),
     );
   }
 
@@ -56,6 +67,23 @@ final class AudioSignalMetrics {
       if (rms >= floor) activeFrames++;
     }
     return activeFrames / frameRms.length;
+  }
+
+  /// Loud-to-quiet ratio within this clip, using the same 20th percentile
+  /// [adaptiveActivityFloor] treats as room tone. The 90th percentile stands in
+  /// for the signal so a single door slam cannot inflate it.
+  static double _estimatedSnrDb(Int16List samples) {
+    if (samples.length < frameSize) return 0;
+    final frameRms = _frameRms(samples);
+    if (frameRms.length < 5) return 0;
+
+    final sorted = Float64List.fromList(frameRms)..sort();
+    // One int16 unit is the quantisation floor; a digitally silent room would
+    // otherwise divide by zero and report an infinite ratio.
+    final noise = max(sorted[(sorted.length * .2).floor()], 1.0);
+    final signal = sorted[(sorted.length * .9).floor()];
+    if (signal <= noise) return 0;
+    return 20 * log(signal / noise) / ln10;
   }
 
   static Float64List _frameRms(Int16List samples) {

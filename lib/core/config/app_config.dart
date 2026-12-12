@@ -15,12 +15,13 @@ abstract final class AppConfig {
 
   static const useBackendAuth = bool.fromEnvironment(
     'USE_BACKEND_AUTH',
-    defaultValue: true,
+    defaultValue: false,
   );
 
   static String get authMePath => '$apiBaseUrl/v1/auth/me';
   static String get healthPath => '$apiBaseUrl/health';
-  static String get oauthConfigPath => '$apiBaseUrl/v1/auth/oauth-configuration';
+  static String get oauthConfigPath =>
+      '$apiBaseUrl/v1/auth/oauth-configuration';
 
   static String get authorizationEndpoint =>
       '$keycloakIssuer/protocol/openid-connect/auth';

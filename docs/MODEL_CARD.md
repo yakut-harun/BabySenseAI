@@ -78,7 +78,29 @@ Degradation is gradual rather than catastrophic, but at 0 dB the gate misses
 The reverse test is reassuring. Two non-cry recordings layered together are still
 non-cry, and a detector keying on loudness and spectral density rather than on a
 cry would start accepting them. This one does not: 1 false accept out of 49 at
-+20 dB and 0 at every louder mixture.
++20 dB and 0 at every noisier mixture.
+
+The two gates divide the work differently than the architecture suggests. Running
+the Dart `CryAcousticGate` over the same mixtures (`dart run tool/gate_corpus_check.dart`
+on the fixtures the script writes) shows pitch tracking is far more noise-tolerant
+than the spectrogram model, while contributing almost no specificity against
+environmental sound:
+
+| Level | Acoustic gate: cries kept | Acoustic gate: non-cry accepted | Learned gate: cries kept |
+|---|---|---|---|
+| clean | 0.974 | 0.449 | 0.967 |
+| +20 dB | 0.974 | 0.490 | 0.960 |
+| +10 dB | 0.974 | 0.551 | 0.848 |
+| +5 dB | 0.967 | 0.592 | 0.735 |
+| 0 dB | 0.940 | 0.571 | 0.576 |
+| −5 dB | 0.861 | 0.551 | 0.364 |
+
+So the learned gate is the sensitivity bottleneck in noise and the acoustic gate is
+the specificity bottleneck anywhere. That is the intended division — the acoustic
+gate exists to reject adult speech, which this corpus does not contain, so its 0.45
+to 0.59 acceptance of environmental sound is not a regression — but it means the
+chain inherits the learned gate's noise curve with no margin to spare. Nothing
+behind the learned gate recovers a cry it drops.
 
 What is *not* established is the false-alarm rate. Non-cry rejection reads 1.000
 because all 49 held-out negatives were rejected, and 49 clips from a single source
@@ -96,6 +118,13 @@ be right somewhere between every time and one time in three, and the corpus cann
 narrow that down. This is the measurement that blocks a monitoring mode, and it is
 fixed by more negatives — ordinary household recordings, speech included — not by
 more cries. The 1.000 in the table above should never be quoted on its own.
+
+The app acts on this curve rather than hiding it. `AudioSignalMetrics` estimates
+the clip's own signal-to-noise ratio, and below +5 dB — where recall is 0.735 or
+worse — the result screen tells the caregiver that a "no cry detected" in that room
+is not evidence the baby was quiet. History marks those recordings too. A parent who
+knows to move to a quieter room gets a usable tool; one shown a confident rejection
+measured at 0.576 recall does not.
 
 This sweep measures additive noise only. Reverberation, microphone response,
 clipping and the sound classes missing from the corpus entirely (adult speech,
@@ -203,4 +232,5 @@ python training/cross_validate.py --binary        # hunger vs other
 python training/coverage_sweep.py                 # threshold operating points
 python scripts/verify_tflite.py --config configs/baseline_v9.yaml
 python scripts/eval_gate_in_the_wild.py        # cry gate under noise
+python scripts/eval_gate_in_the_wild.py --write-fixtures /tmp/gate   # + Dart gate inputs
 ```

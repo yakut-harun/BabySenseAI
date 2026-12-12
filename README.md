@@ -8,8 +8,13 @@ switched off.
 
 ## What is implemented
 
-- Turkish MVP experience with result history, feedback, safety copy and a
-  separate optional research toggle.
+- Turkish, account-free local setup with an editable baby profile.
+- Encrypted care diary for feeding, diapers, sleep and notes, with daily totals,
+  past timestamps, filters and deletion. Sleep timers survive app restarts.
+- Result history, feedback, recording-quality details and safety guidance.
+- Live microphone level, recording countdown and cancellation. Cancelled
+  recordings do not enter history; PCM buffers are cleared after processing.
+- Simulated monitoring, notifications and Premium are no longer in navigation.
 - Real microphone capture (16 kHz mono PCM) with an 8–12 second quality gate.
 - On-device log-Mel extraction that matches the training pipeline (correlation
   1.0000 against librosa, see `ml/scripts/check_dart_parity.py`).
@@ -23,7 +28,8 @@ switched off.
   queue — encrypted in `FlutterSecureStorage` alongside the user and baby
   profile, with a bounded retention window (7/30/90 days, default 30) and a
   confirmed "delete all my data" flow. See `docs/PRIVACY_AND_KVKK.md`.
-- Offline sync queue that retries when the app returns to the foreground.
+- Backend sync is opt-in at build time (USE_BACKEND_AUTH=true); the default
+  application runs locally without a server or a fabricated account.
 - FastAPI backend scaffold with Keycloak, PostgreSQL migrations, Celery worker
   and bounded-context routers.
 - ML training pipeline with manifest validation, calibration, TFLite export
@@ -79,6 +85,16 @@ flutter pub get
 flutter test
 flutter run
 ```
+
+Android emulator verification:
+
+```bash
+flutter test integration_test/daily_use_test.dart -d emulator-5554
+```
+
+The integration test loads the real TFLite interpreter and verifies a diary
+entry against native encrypted storage. It preserves existing emulator data.
+Implementation checklist: `docs/IMPLEMENTATION_TODO.md`.
 
 The backend has its own suite, and one Flutter test guards the payload fixture
 the backend contract test reads:

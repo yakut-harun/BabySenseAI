@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/cry_analysis.dart';
+import '../../domain/care_entry.dart';
 import '../../domain/entities/app_models.dart';
 
 /// Persists lightweight MVP state locally.
@@ -36,6 +37,27 @@ class LocalAppStore {
   List<AnalysisRecord> _history = const [];
   List<SyncRecord> _syncQueue = const [];
   Map<String, bool> _feedback = const {};
+  List<CareEntry> _careEntries = const [];
+  Future<void> _careWrite = Future<void>.value();
+
+  List<CareEntry> get careEntries => List.unmodifiable(_careEntries);
+
+  Future<void> updateCareEntries(
+      List<CareEntry> Function(List<CareEntry>) update) {
+    final operation = _careWrite.then((_) async {
+      if (_secureReadFailed) {
+        throw StateError(
+            'Şifreli depoya erişilemiyor. Uygulamayı yeniden başlatın.');
+      }
+      final next = update(List.of(_careEntries));
+      await _secure.write(
+          key: 'care_entries',
+          value: jsonEncode(next.map((e) => e.toJson()).toList()));
+      _careEntries = List.unmodifiable(next);
+    });
+    _careWrite = operation.then((_) {}, onError: (Object e, StackTrace s) {});
+    return operation;
+  }
 
   /// True when secure storage could not be read at startup.
   ///
@@ -72,16 +94,17 @@ class LocalAppStore {
       // Fallback to defaults or legacy prefs if needed during migration
       final legacyRaw = _prefs.getString(_profileKey);
       if (legacyRaw != null) {
-        final profile = BabyProfileJson.fromJson(jsonDecode(legacyRaw) as Map<String, dynamic>);
+        final profile = BabyProfileJson.fromJson(
+            jsonDecode(legacyRaw) as Map<String, dynamic>);
         await saveBabyProfile(profile); // Migrate to secure
         await _prefs.remove(_profileKey);
         return profile;
       }
       return BabyProfile(
         id: 'baby-1',
-        name: 'Defne',
-        birthDate: DateTime(2026, 4, 18),
-        notes: 'Akşam rutininde beyaz gürültü sakinleştiriyor.',
+        name: '',
+        birthDate: DateTime.now(),
+        notes: '',
       );
     }
     return BabyProfileJson.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -96,7 +119,8 @@ class LocalAppStore {
     if (raw == null) {
       final legacyRaw = _prefs.getString(_userKey);
       if (legacyRaw != null) {
-        final user = AppUserJson.fromJson(jsonDecode(legacyRaw) as Map<String, dynamic>);
+        final user =
+            AppUserJson.fromJson(jsonDecode(legacyRaw) as Map<String, dynamic>);
         await saveUser(user);
         await _prefs.remove(_userKey);
         return user;
@@ -118,11 +142,11 @@ class LocalAppStore {
       List<AnalysisRecord>.unmodifiable(_history);
 
   Future<void> saveAnalysisHistory(List<AnalysisRecord> records) async {
-    _history = List<AnalysisRecord>.unmodifiable(records);
     await _writeSecureList(
       _historyKey,
-      _history.map((record) => record.toJson()).toList(growable: false),
+      records.map((record) => record.toJson()).toList(growable: false),
     );
+    _history = List<AnalysisRecord>.unmodifiable(records);
   }
 
   List<SyncRecord> get syncQueue => List<SyncRecord>.unmodifiable(_syncQueue);
@@ -135,7 +159,8 @@ class LocalAppStore {
     );
   }
 
-  Map<String, bool> get analysisFeedback => Map<String, bool>.unmodifiable(_feedback);
+  Map<String, bool> get analysisFeedback =>
+      Map<String, bool>.unmodifiable(_feedback);
 
   Future<void> saveAnalysisFeedback(Map<String, bool> feedback) async {
     _feedback = Map<String, bool>.unmodifiable(feedback);
@@ -149,8 +174,14 @@ class LocalAppStore {
   /// retention setting changes, so a parent who shortens the window sees it
   /// take effect immediately rather than at the next analysis.
   Future<int> enforceRetention({DateTime? now}) async {
-    if (_history.isEmpty) return 0;
     final cutoff = (now ?? DateTime.now()).subtract(settings.historyRetention);
+    if (_careEntries.any((e) =>
+        !e.isSleeping && !((e.endedAt ?? e.startedAt).isAfter(cutoff)))) {
+      await updateCareEntries((entries) => entries
+          .where(
+              (e) => e.isSleeping || (e.endedAt ?? e.startedAt).isAfter(cutoff))
+          .toList());
+    }
     final kept = <AnalysisRecord>[];
     final expiredIds = <String>{};
     for (final record in _history) {
@@ -182,6 +213,8 @@ class LocalAppStore {
   /// only the encrypted one: leaving the onboarding flag and settings behind
   /// would let the app resume as if nothing had been deleted.
   Future<void> eraseAllData() async {
+    await _careWrite;
+    _careEntries = const [];
     _history = const [];
     _syncQueue = const [];
     _feedback = const {};
@@ -195,12 +228,16 @@ class LocalAppStore {
     String key,
     List<Map<String, dynamic>> entries,
   ) async {
-    if (_secureReadFailed) return;
+    if (_secureReadFailed) {
+      throw StateError('Şifreli depoya erişilemiyor. Sonuç kaydedilemedi.');
+    }
     await _secure.write(key: key, value: jsonEncode(entries));
   }
 
   Future<void> _restore() async {
     try {
+      _careEntries = _decodeList(
+          await _secure.read(key: 'care_entries'), CareEntry.fromJson);
       _history = _decodeList(
         await _secure.read(key: _historyKey),
         AnalysisRecordJson.fromJson,
@@ -221,6 +258,7 @@ class LocalAppStore {
       _history = const [];
       _syncQueue = const [];
       _feedback = const {};
+      _careEntries = const [];
       debugPrint('Secure storage unavailable, local history disabled: $error');
       debugPrintStack(stackTrace: stackTrace);
       return;
@@ -252,8 +290,8 @@ class LocalAppStore {
       if (_syncQueue.isEmpty) {
         await saveSyncQueue(
           legacyQueue
-              .map((entry) =>
-                  SyncRecord.fromJson(jsonDecode(entry) as Map<String, dynamic>))
+              .map((entry) => SyncRecord.fromJson(
+                  jsonDecode(entry) as Map<String, dynamic>))
               .toList(growable: false),
         );
       }
@@ -300,6 +338,8 @@ extension CryAnalysisJson on CryAnalysis {
         'advice': advice,
         'createdAt': createdAt.toIso8601String(),
         'isDemo': isDemo,
+        if (recordingDetails != null)
+          'recordingDetails': recordingDetails!.toJson(),
         if (modelVersion != null) 'modelVersion': modelVersion,
         if (featureSchemaVersion != null)
           'featureSchemaVersion': featureSchemaVersion,
@@ -314,6 +354,10 @@ extension CryAnalysisJson on CryAnalysis {
         isDemo: json['isDemo'] as bool? ?? false,
         modelVersion: json['modelVersion'] as String?,
         featureSchemaVersion: json['featureSchemaVersion'] as String?,
+        recordingDetails: json['recordingDetails'] == null
+            ? null
+            : RecordingDetails.fromJson(
+                json['recordingDetails'] as Map<String, dynamic>),
       );
 }
 
@@ -351,7 +395,8 @@ extension AnalysisRecordJson on AnalysisRecord {
 
   static AnalysisRecord fromJson(Map<String, dynamic> json) => AnalysisRecord(
         id: json['id'] as String,
-        analysis: CryAnalysisJson.fromJson(json['analysis'] as Map<String, dynamic>),
+        analysis:
+            CryAnalysisJson.fromJson(json['analysis'] as Map<String, dynamic>),
       );
 }
 
@@ -373,7 +418,8 @@ class SyncRecord {
 
   factory SyncRecord.fromJson(Map<String, dynamic> json) => SyncRecord(
         id: json['id'] as String,
-        analysis: CryAnalysisJson.fromJson(json['analysis'] as Map<String, dynamic>),
+        analysis:
+            CryAnalysisJson.fromJson(json['analysis'] as Map<String, dynamic>),
         timestamp: DateTime.parse(json['timestamp'] as String),
       );
 }

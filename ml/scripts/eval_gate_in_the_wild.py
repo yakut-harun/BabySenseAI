@@ -36,11 +36,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 from tensorflow import keras
 
 ML_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ML_ROOT))
 
+from shared.constants import SAMPLE_RATE_HZ  # noqa: E402
 from training.features import load_pcm16k_mono, pcm_to_log_mel  # noqa: E402
 from training.train_cry_gate import CRY_INDEX  # noqa: E402
 
@@ -87,6 +89,19 @@ def mix_at_snr(signal: np.ndarray, noise: np.ndarray, snr_db: float) -> np.ndarr
     return mixed.astype(np.float32)
 
 
+def write_fixtures(directory: Path, waveforms: list[np.ndarray], names: list[str]) -> None:
+    """Render mixtures for `dart run tool/gate_corpus_check.dart`.
+
+    The acoustic gate is pure Dart and tracks pitch, which noise attacks
+    differently from the learned gate's spectrogram. Measuring the pair means
+    handing Dart the same mixtures, as 16 kHz int16 PCM.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    for waveform, name in zip(waveforms, names):
+        pcm = np.clip(waveform * 32767.0, -32768, 32767).astype(np.int16)
+        sf.write(directory / f"{name}.wav", pcm, SAMPLE_RATE_HZ, subtype="PCM_16")
+
+
 def cry_probabilities(model: keras.Model, waveforms: list[np.ndarray]) -> np.ndarray:
     features = np.stack(
         [np.stack([pcm_to_log_mel(w)] * 3, axis=-1) for w in waveforms]
@@ -115,6 +130,16 @@ def main() -> int:
         help="20 dB is a quiet room; 0 dB is a cry as loud as the noise.",
     )
     parser.add_argument("--seed", type=int, default=20260812)
+    parser.add_argument(
+        "--write-fixtures",
+        type=Path,
+        default=None,
+        help=(
+            "Also write each mixture as 16 kHz int16 WAV under "
+            "<dir>/<level>/{cry,not_cry}/, for the Dart acoustic gate. "
+            "Keep it outside the repository: these are measurement inputs."
+        ),
+    )
     parser.add_argument(
         "--report",
         type=Path,
@@ -161,6 +186,12 @@ def main() -> int:
         f"95% CI [{spec_low:.3f}, {spec_high:.3f}]  ({len(noises)} clips)"
     )
 
+    cry_names = [Path(r["file_path"]).stem for r in cry_rows]
+    noise_names = [Path(r["file_path"]).stem for r in not_cry_rows]
+    if args.write_fixtures:
+        write_fixtures(args.write_fixtures / "clean/cry", cries, cry_names)
+        write_fixtures(args.write_fixtures / "clean/not_cry", noises, noise_names)
+
     print("\nCry buried in a held-out non-cry recording:")
     print("   SNR    recall   mean p(cry)")
     snr_results = []
@@ -169,6 +200,10 @@ def main() -> int:
             mix_at_snr(cry, noise, snr)
             for cry, noise in zip(cries, noise_for_cry)
         ]
+        if args.write_fixtures:
+            write_fixtures(
+                args.write_fixtures / f"snr{snr:+.0f}/cry", mixtures, cry_names
+            )
         probabilities = cry_probabilities(model, mixtures)
         recall = float(np.mean(probabilities >= args.threshold))
         print(f"  {snr:5.0f} dB  {recall:6.3f}   {float(np.mean(probabilities)):.3f}")
@@ -190,6 +225,10 @@ def main() -> int:
             mix_at_snr(base, other, snr)
             for base, other in zip(noises, noise_for_noise)
         ]
+        if args.write_fixtures:
+            write_fixtures(
+                args.write_fixtures / f"snr{snr:+.0f}/not_cry", mixtures, noise_names
+            )
         probabilities = cry_probabilities(model, mixtures)
         false_accepts = int(np.sum(probabilities >= args.threshold))
         print(f"  {snr:5.0f} dB  {false_accepts:3d} / {len(noises)}")

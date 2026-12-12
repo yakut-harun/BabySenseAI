@@ -19,6 +19,7 @@ final class TfliteCryGate {
     required int classCount,
     required this.cryThreshold,
     required this.modelVersion,
+    required this.featureSchemaVersion,
   })  : _interpreter = interpreter,
         _cryIndex = cryIndex,
         _classCount = classCount;
@@ -28,6 +29,7 @@ final class TfliteCryGate {
   final int _classCount;
   final double cryThreshold;
   final String modelVersion;
+  final String featureSchemaVersion;
 
   static TfliteCryGate? _cached;
 
@@ -37,8 +39,8 @@ final class TfliteCryGate {
     if (_cached != null) return _cached;
 
     try {
-      final metadataRaw =
-          await rootBundle.loadString('assets/models/${_modelName}_metadata.json');
+      final metadataRaw = await rootBundle
+          .loadString('assets/models/${_modelName}_metadata.json');
       final metadata = jsonDecode(metadataRaw) as Map<String, dynamic>;
 
       final labels = (metadata['labels'] as List<dynamic>).cast<String>();
@@ -54,6 +56,7 @@ final class TfliteCryGate {
         classCount: labels.length,
         cryThreshold: (metadata['cryThreshold'] as num).toDouble(),
         modelVersion: metadata['modelVersion'] as String? ?? _modelName,
+        featureSchemaVersion: metadata['featureSchemaVersion'] as String,
       );
       return _cached;
     } catch (_) {
@@ -63,10 +66,17 @@ final class TfliteCryGate {
 
   /// Probability that [modelInputFlat] is an infant cry.
   double cryProbability(List<double> modelInputFlat) {
+    if (modelInputFlat.length != 128 * 256 * 3 || modelInputFlat.any((v) => !v.isFinite)) {
+      throw ArgumentError('Invalid cry detector input.');
+    }
     final input = _reshape(modelInputFlat);
     final output = List.generate(1, (_) => List.filled(_classCount, 0.0));
     _interpreter.run(input, output);
-    return (output.first[_cryIndex] as num).toDouble();
+    final probability = (output.first[_cryIndex] as num).toDouble();
+    if (!probability.isFinite || probability < 0 || probability > 1) {
+      throw StateError('Invalid cry detector output.');
+    }
+    return probability;
   }
 
   bool isCry(double probability) => probability >= cryThreshold;

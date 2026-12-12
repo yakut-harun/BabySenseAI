@@ -29,7 +29,7 @@ void main() {
           confidence: Confidence.low,
           probability: 0.2,
           advice: const ['Test'],
-          createdAt: DateTime(2026, 8, 5),
+          createdAt: DateTime.now(),
         ),
       );
       await store.saveAnalysisHistory([record]);

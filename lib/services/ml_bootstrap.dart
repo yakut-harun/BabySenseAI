@@ -42,7 +42,9 @@ Future<MlBootstrapResult> loadMlComponents() async {
   }
 
   try {
-    classifier = await TfliteCryClassifier.tryLoad();
+    // The shipped product uses the cry detector; do not allocate the disabled
+    // care-need classifier's interpreter on every startup.
+    classifier = null;
   } catch (error, stackTrace) {
     debugPrint('Need classifier could not be loaded: $error');
     debugPrintStack(stackTrace: stackTrace);
@@ -51,7 +53,8 @@ Future<MlBootstrapResult> loadMlComponents() async {
     // Deliberately not folded into loadError. The care-need classifier is
     // disabled by default (docs/MODEL_CARD.md), so its absence changes nothing
     // a parent sees and must not be reported as a failure.
-    debugPrint('Need classifier unavailable; it is disabled by default anyway.');
+    debugPrint(
+        'Need classifier unavailable; it is disabled by default anyway.');
   }
 
   return (

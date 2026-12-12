@@ -21,12 +21,13 @@ class BootstrapApp extends StatefulWidget {
 class _BootstrapAppState extends State<BootstrapApp> {
   late CaptureAudioAnalysisService _analysisService;
   late AnalysisRuntime _runtime;
+  final _capture = AudioCaptureService();
 
   @override
   void initState() {
     super.initState();
     _analysisService = CaptureAudioAnalysisService(
-      capture: AudioCaptureService(),
+      capture: _capture,
     );
     _runtime = AnalysisRuntime.loading();
     unawaited(_loadMl());
@@ -37,7 +38,7 @@ class _BootstrapAppState extends State<BootstrapApp> {
     if (!mounted) return;
     setState(() {
       _analysisService = CaptureAudioAnalysisService(
-        capture: AudioCaptureService(),
+        capture: _capture,
         featureExtractor: result.featureExtractor,
         classifier: result.classifier,
         cryGate: result.cryGate,
@@ -50,6 +51,12 @@ class _BootstrapAppState extends State<BootstrapApp> {
         loadError: result.loadError,
       );
     });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_capture.dispose());
+    super.dispose();
   }
 
   @override

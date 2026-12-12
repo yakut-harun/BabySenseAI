@@ -37,8 +37,8 @@ final class AnalysisRuntime {
     if (isLoading) return 'Ağlama tespiti yükleniyor...';
     return switch ((featureExtractorReady, cryGateReady)) {
       (true, true) => 'Ağlama tespiti hazır',
-      (true, false) => 'Özellik çıkarıcı hazır · ağlama modeli yüklenemedi',
-      (false, true) => 'Ağlama modeli yüklü · özellik çıkarıcı eksik',
+      (true, false) => 'Analiz yüklenemedi',
+      (false, true) => 'Analiz yüklenemedi',
       (false, false) => 'Ağlama tespiti yüklenemedi',
     };
   }
@@ -48,9 +48,8 @@ final class AnalysisRuntime {
       return 'Model dosyaları arka planda yükleniyor; bu birkaç saniye sürebilir.';
     }
     if (isReady) {
-      return modelVersion == null ? null : 'Model: $modelVersion';
+      return 'Ses cihazınızda değerlendirilir.';
     }
-    return loadError ??
-        'Ses kaydı alınabilir; ağlama tespiti yüklendiğinde sonuç üretilir.';
+    return 'Uygulamayı yeniden başlatıp tekrar deneyin.';
   }
 }

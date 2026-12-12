@@ -22,6 +22,7 @@ class CryAnalysis {
     this.isDemo = false,
     this.modelVersion,
     this.featureSchemaVersion,
+    this.recordingDetails,
   });
 
   final CryNeed need;
@@ -38,6 +39,7 @@ class CryAnalysis {
   /// backend calibration telemetry is grouped by it, and a hard-coded value
   /// silently keeps reporting the old schema after the extractor changes.
   final String? featureSchemaVersion;
+  final RecordingDetails? recordingDetails;
 
   /// Whether a care need was actually predicted.
   ///
@@ -90,9 +92,77 @@ class CryAnalysis {
         CryNeed.cryDetected => 'Bebek ağlaması algılandı',
       };
 
+  /// Whether the room drowned the recording badly enough that a rejection
+  /// carries no information. Unknown (old records) counts as not noisy.
+  bool get wasRecordedInNoise =>
+      (recordingDetails?.estimatedSnrDb ?? double.infinity) <
+      RecordingDetails.noisyRoomSnrDb;
+
+  /// What the recording environment means for *this* result, in a parent's
+  /// terms. Null when there is nothing worth saying.
+  ///
+  /// The gate's recall against the held-out corpus falls from 0.96 at +20 dB to
+  /// 0.74 at +5 and 0.58 at 0 dB, so in a noisy room "no cry detected" is a
+  /// coin toss dressed as an answer. Saying so is the difference between a tool
+  /// a parent can calibrate and one that quietly misleads them.
+  String? get recordingNoiseNote {
+    final snr = recordingDetails?.estimatedSnrDb;
+    if (snr == null) return null;
+    if (snr >= RecordingDetails.quietRoomSnrDb) return null;
+    if (snr >= RecordingDetails.noisyRoomSnrDb) {
+      return 'Kayıtta arka plan sesi vardı. Sonuç yine de geçerli, ama daha '
+          'sessiz bir ortamda yapılan kayıt daha güvenilir olur.';
+    }
+    return need == CryNeed.notCry
+        ? 'Ortam gürültülüydü. Bu koşulda ağlama kaçırılabiliyor, bu yüzden '
+            '"algılanmadı" sonucuna dayanmayın; daha sessiz bir ortamda tekrar '
+            'deneyin.'
+        : 'Ortam gürültülüydü. Daha sessiz bir ortamda yapılan kayıt daha '
+            'güvenilir olur.';
+  }
+
   String get confidenceLabel => switch (confidence) {
         Confidence.low => 'Düşük güven',
         Confidence.medium => 'Orta güven',
         Confidence.high => 'Yüksek güven',
       };
+}
+
+class RecordingDetails {
+  const RecordingDetails(
+      {required this.durationMilliseconds,
+      required this.activityRatio,
+      required this.clippingRatio,
+      required this.processingMilliseconds,
+      this.estimatedSnrDb});
+  final int durationMilliseconds, processingMilliseconds;
+  final double activityRatio, clippingRatio;
+
+  /// How far the loud part of the clip stood above the room, in dB.
+  ///
+  /// Null on records written before this was measured; absent means unknown,
+  /// never quiet.
+  final double? estimatedSnrDb;
+
+  /// Above this the gate recalls ~0.9 of cries; see docs/MODEL_CARD.md.
+  static const double quietRoomSnrDb = 15;
+
+  /// Below this measured recall is 0.735 or worse, so a rejection is no longer
+  /// evidence that the baby was not crying.
+  static const double noisyRoomSnrDb = 5;
+
+  Map<String, dynamic> toJson() => {
+        'durationMilliseconds': durationMilliseconds,
+        'activityRatio': activityRatio,
+        'clippingRatio': clippingRatio,
+        'processingMilliseconds': processingMilliseconds,
+        if (estimatedSnrDb != null) 'estimatedSnrDb': estimatedSnrDb
+      };
+  factory RecordingDetails.fromJson(Map<String, dynamic> json) =>
+      RecordingDetails(
+          durationMilliseconds: json['durationMilliseconds'] as int,
+          processingMilliseconds: json['processingMilliseconds'] as int,
+          activityRatio: (json['activityRatio'] as num).toDouble(),
+          clippingRatio: (json['clippingRatio'] as num).toDouble(),
+          estimatedSnrDb: (json['estimatedSnrDb'] as num?)?.toDouble());
 }

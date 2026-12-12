@@ -50,8 +50,9 @@ final class SyncService {
       }
     } finally {
       if (resolvedIds.isNotEmpty) {
-        final remaining =
-            queue.where((record) => !resolvedIds.contains(record.id)).toList();
+        final remaining = _store.syncQueue
+            .where((record) => !resolvedIds.contains(record.id))
+            .toList();
         await _store.saveSyncQueue(remaining);
       }
       _isSyncing = false;
